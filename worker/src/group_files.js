@@ -91,8 +91,12 @@ export function groupDocOf(msg) {
 }
 
 // کلمه‌های جستجوی یک فایل: نام فایل (بی‌پسوند) + کپشن + درس و استاد (اگه دستی مشخص شده)
+// کپشن: فقط دو خط اول غیرخالی (کپشن‌های بلند تبلیغ/فهرست مطالب جستجو رو شلوغ می‌کنن)
+export function captionHead(caption) {
+  return String(caption || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ");
+}
 export function fileTokens(f) {
-  return tokensOf(`${String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.caption || ""} ${f.course || ""} ${f.professor || ""}`);
+  return tokensOf(`${String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.course || ""} ${f.professor || ""} ${captionHead(f.caption)}`);
 }
 
 // نام فایل بی‌معنی: هیچ کلمه‌ی ۳حرفی‌ای جز کلمه‌های عمومی (scan، IMG، فایل…) نداره
@@ -132,9 +136,13 @@ export async function indexFile(env, f) {
 }
 
 // بولتن (برنامه/شماره کلاس دانشکده‌ها و ساختمان‌ها، بولتن معارف) جزوه نیست و ثبت نمی‌شه
+// لیست دروس ارائه‌شده/انتخاب واحد هم جزوه نیست (مگه اینکه «جزوه» یا «نمونه سوال» توش باشه)
 const BULLETIN = /بولتن|بلتن|bult[ae]n|bolt[ae]n|bulletin|برنامه کلاس|شماره کلاس/;
+const COURSE_LIST = /لیست دروس|دروس (عمومی|تخصصی|ارائه|ارایه|مهر|بهمن)|برنامه هفتگی|برنامه اولیه|انتخاب واحد/;
 export function isBulletin(fileName, caption) {
-  return BULLETIN.test(normFa(`${fileName || ""} ${caption || ""}`));
+  const t = normFa(`${fileName || ""} ${caption || ""}`);
+  if (BULLETIN.test(t)) return true;
+  return COURSE_LIST.test(t) && !/جزو|نمونه سوال/.test(t);
 }
 
 // پیام گروه با فایل → ثبت (در ساعت سکوت هم، چون فقط نوشتن در DB است و پیامی فرستاده نمی‌شه)
@@ -167,6 +175,11 @@ export async function searchFiles(env, terms) {
     `SELECT id, source, chat_id, message_id, file_name, caption, file_key, course, professor FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
   ).bind(...ids).all();
   const byId = new Map(results.map((r) => [r.id, r]));
+  // هم‌امتیازها: اول اونی که کلمه‌ها توی اسم فایل/درس/استاد خودشه، نه فقط کپشن
+  const scoreOf = new Map(ids.map((id) => [id, score.get(id)]));
+  const nameHits = (r) => { const n = normFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`); return terms.filter((t) => n.includes(t)).length; };
+  const hits = new Map(results.map((r) => [r.id, nameHits(r)]));
+  ids.sort((a, b) => scoreOf.get(b) - scoreOf.get(a) || (hits.get(b) || 0) - (hits.get(a) || 0) || b - a);
   const seen = new Set();
   const out = [];
   for (const id of ids) {

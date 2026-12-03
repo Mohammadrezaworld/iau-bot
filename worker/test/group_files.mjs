@@ -194,6 +194,15 @@ const runB = spawnSync(process.execPath, [SCRIPT, join(dir, "bul.json")], { enco
 raw.exec(runB.stdout);
 ok("import skips bulletins but keeps notes", runB.status === 0 && !raw.prepare("SELECT 1 FROM group_files WHERE message_id = 700").get() && !!raw.prepare("SELECT 1 FROM group_files WHERE message_id = 701").get());
 
+// لیست دروس ارائه‌شده جزوه نیست؛ کپشن فقط دو خط اول؛ اسم فایل جلوتر از کپشن
+ok("course-offering lists are skipped", G.isBulletin("لیست_دروس_ارائه_شده_گروه_کامپیوتر.pdf", "") && G.isBulletin("alizadeh_officiaal-Copy.pdf", "⭕ لیست دروس ارائه شده #عمومی_و_معارف") && G.isBulletin("x.pdf", "دروس تخصصی ارائه شده ترم بهمن") && G.isBulletin("Book1.xlsx", "دروس ارائه شده تا الان"));
+ok("a note that mentions a course list is kept", !G.isBulletin("جزوه دروس عمومی.pdf", "") && !G.isBulletin("جزوه روش پژوهش و ارائه.pdf", ""));
+ok("only the first two caption lines are searchable", !G.fileTokens({ file_name: "Alice_book.pdf", caption: "کتاب آلیس\nمقدمه\nفصل ۳: شبکه عصبی" }).includes("شبکه") && G.fileTokens({ file_name: "a.pdf", caption: "\nجزوه شبکه\nاستاد نوری" }).includes("نوری"));
+await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 801, file_name: "intro.pdf", caption: "مقدمه\nمعرفی کتاب گراف", file_key: "k801", date_utc: 1 });
+await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 800, file_name: "گراف جلسه اول.pdf", caption: "", file_key: "k800", date_utc: 1 });
+sent.length = 0; await text(317, "جزوه گراف کسی داره؟", 4017);
+ok("a match in the file name ranks above a match in the caption", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/800");
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
