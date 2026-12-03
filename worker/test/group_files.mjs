@@ -160,6 +160,20 @@ sent.length = 0; await text(313, "جزوه شیمی عمومی نوری کسی �
 r = replies()[0];
 ok("unclear file name with a caption: button shows the caption", r?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/17" && r.reply_markup.inline_keyboard[0][0].text.includes("شیمی عمومی استاد نوری"));
 
+// کپشن نوشته‌شده توی فهرست جای کپشن اصلی؛ --drop-unlabeled ردیف بی‌کپشن/فقط‌اسم‌فایل رو حذف می‌کنه
+writeFileSync(join(dir, "captions.csv"), 'message_id,نام فایل,کپشن,درس,استاد\n14,1403125.pdf,جزوه هندسه تحلیلی استاد کریمی,,\n16,tamrin.pdf,tamrin.pdf,,\n');
+const run3 = spawnSync(process.execPath, [SCRIPT, join(dir, "result.json"), "--labels", join(dir, "captions.csv"), "--drop-unlabeled"], { encoding: "utf8" });
+ok("import with written captions succeeds", run3.status === 0);
+raw.exec(run3.stdout); raw.exec(run3.stdout);
+ok("written caption replaces the export caption", raw.prepare("SELECT caption FROM group_files WHERE message_id = 14").get()?.caption === "جزوه هندسه تحلیلی استاد کریمی");
+ok("--drop-unlabeled removes a row whose caption is only the file name", !raw.prepare("SELECT 1 FROM group_files WHERE message_id = 16").get());
+ok("files not in the list are untouched", !!raw.prepare("SELECT 1 FROM group_files WHERE message_id = 17").get());
+sent.length = 0; await text(314, "جزوه هندسه تحلیلی کریمی کسی داره؟", 4014);
+r = replies()[0];
+ok("file is found by the written caption, button shows it", r?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/14" && r.reply_markup.inline_keyboard[0][0].text.includes("هندسه تحلیلی استاد کریمی"));
+sent.length = 0; await text(315, "جزوه معادلات دیفرانسیل صالحی کسی داره؟", 4015);
+ok("old tokens of a re-labelled file are dropped", !replies().some((x) => JSON.stringify(x.reply_markup || {}).includes("/555/14")));
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));

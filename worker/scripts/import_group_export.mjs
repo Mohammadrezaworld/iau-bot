@@ -6,7 +6,8 @@
 //    review.csv: فایل‌هایی که اسمشون عدد یا نامفهومه (--review-all: همه‌ی بی‌کپشن‌ها هم)، با پیشنهاد از
 //    پیام‌های اطراف (پیامی که فایل جوابش بوده، جواب‌ها، متن همان فرستنده تا ۵ دقیقه)؛ ستون‌های «درس» و «استاد» رو پر کن.
 //    فایل بی‌ربط (جزوه نیست): توی ستون «درس» فقط - بنویس تا از ایندکس حذف بشه. ردیف خالی دست نمی‌خوره.
-// ۳. node worker/scripts/import_group_export.mjs result.json --labels review.csv > group_import.sql
+// ۳. node worker/scripts/import_group_export.mjs result.json --labels review.csv [--drop-unlabeled] > group_import.sql
+//    (کپشن نوشته‌شده توی ستون «کپشن» جای کپشن اصلی رو می‌گیره)
 //    همون SQL به‌اضافه‌ی درس و استاد (UPDATE) و حذف ردیف‌های «-».
 // ۴. بعد از بررسی و تأیید: cd worker && npx wrangler d1 execute iaut-db --remote --file=../group_import.sql
 //    (شناسه‌ی گروه فرق داره؟ --chat-id -100xxxxxxxxxx)
@@ -49,18 +50,26 @@ const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g,
 const HEAD = ["message_id", "لینک", "تاریخ", "نام فایل", "کپشن", "دلیل", "پیشنهاد از پیام‌های اطراف", "درس", "استاد"];
 const REVIEW_ALL = args.includes("--review-all"); // بی‌کپشن‌های با اسم واضح هم توی فهرست بیان
 
-// برچسب‌های دستی: message_id → { course, professor, skip }
+// برچسب‌های دستی: message_id → { course, professor, caption, skip }
+// ستون «کپشن» اگه با کپشن خروجی فرق کنه جایگزینش می‌شه (متن جستجو و اسم دکمه).
+// --drop-unlabeled: ردیفی که نه درس/استاد داره نه کپشن تازه (خالی یا همون اسم فایل) حذف می‌شه.
+const DROP_UNLABELED = args.includes("--drop-unlabeled");
 const labels = new Map();
 if (opt("--labels")) {
   const rows = parseCsv(readFileSync(opt("--labels"), "utf8"));
   const h = rows.shift() || [];
   const iId = h.indexOf("message_id"), iC = h.indexOf("درس"), iP = h.indexOf("استاد");
+  const iCap = h.indexOf("کپشن"), iName = h.indexOf("نام فایل");
   if (iId < 0 || iC < 0 || iP < 0) { console.error("ستون‌های message_id، درس و استاد پیدا نشد"); process.exit(2); }
   for (const r of rows) {
     const id = Number(r[iId]);
     const course = String(r[iC] || "").trim(), professor = String(r[iP] || "").trim();
-    if (!Number.isSafeInteger(id) || (!course && !professor)) continue;
-    labels.set(id, course === "-" ? { skip: true } : { course, professor });
+    const cap = iCap >= 0 ? String(r[iCap] || "").trim() : "";
+    const newCaption = cap && cap !== String(r[iName] || "").trim() ? cap : "";
+    if (!Number.isSafeInteger(id)) continue;
+    if (course === "-") { labels.set(id, { skip: true }); continue; }
+    if (!course && !professor && !newCaption) { if (DROP_UNLABELED) labels.set(id, { skip: true }); continue; }
+    labels.set(id, { course, professor, caption: newCaption });
   }
 }
 
@@ -103,7 +112,7 @@ for (const m of data.messages || []) {
   const doc = groupDocOf({ document: { file_name: m.file_name || "", mime_type: m.mime_type || "" } });
   if (!doc) continue;
   const id = Number(m.id);
-  const caption = textOf(m.text).trim().slice(0, 1000);
+  const exportCaption = textOf(m.text).trim().slice(0, 1000);
   const date = Number(m.date_unixtime) || Math.floor(Date.parse(m.date) / 1000) || 0;
   const lab = labels.get(id);
   if (lab && lab.skip) {
@@ -113,11 +122,13 @@ for (const m of data.messages || []) {
     continue;
   }
   const course = lab ? lab.course : "", professor = lab ? lab.professor : "";
+  const caption = (lab && lab.caption) || exportCaption;
   out.push(
     `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc, course, professor) VALUES ('group', ${q(chatId)}, ${id}, ${q(doc.file_name)}, ${q(caption)}, '', ${date}, ${q(course)}, ${q(professor)});`
   );
   if (lab) {
-    out.push(`UPDATE group_files SET course = ${q(course)}, professor = ${q(professor)} WHERE ${where(id)};`);
+    out.push(`UPDATE group_files SET course = ${q(course)}, professor = ${q(professor)}, caption = ${q(caption)} WHERE ${where(id)};`);
+    out.push(`DELETE FROM group_file_tokens WHERE file_id IN (SELECT id FROM group_files WHERE ${where(id)});`);
     labeled += 1;
   }
   for (const t of fileTokens({ file_name: doc.file_name, caption, course, professor })) {
