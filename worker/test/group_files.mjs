@@ -203,6 +203,11 @@ await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 800, f
 sent.length = 0; await text(317, "جزوه گراف کسی داره؟", 4017);
 ok("a match in the file name ranks above a match in the caption", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/800");
 
+// توضیح بلند کتاب (خط اول طولانی) جستجوپذیر نیست؛ «(1)» کپی دانلود شماره‌ی درس حساب نمی‌شه
+ok("a long first caption line (book blurb) is not searchable", !G.fileTokens({ file_name: "Alice_book_volume_1.pdf", caption: "با توجه به فهرست مطالب، کتاب Alice's Adventures یک منبع جامع در زمینه یادگیری ماشین، شبکه‌های عصبی و مباحث ریاضی مرتبط است" }).includes("شبکه"));
+ok("a short caption title is still searchable", G.fileTokens({ file_name: "a.pdf", caption: "جزوه شبکه استاد نوری" }).includes("شبکه"));
+ok("download-copy suffix (1) is not a course number", !G.fileTokens({ file_name: "جزوه+ریاضی+2 (1).pdf", caption: "" }).includes("1") && G.fileTokens({ file_name: "ریاضی (1).pdf", caption: "" }).includes("ریاضی"));
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));

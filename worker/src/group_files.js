@@ -91,12 +91,17 @@ export function groupDocOf(msg) {
 }
 
 // کلمه‌های جستجوی یک فایل: نام فایل (بی‌پسوند) + کپشن + درس و استاد (اگه دستی مشخص شده)
-// کپشن: فقط دو خط اول غیرخالی (کپشن‌های بلند تبلیغ/فهرست مطالب جستجو رو شلوغ می‌کنن)
+// کپشن: فقط دو خط اول غیرخالی، و فقط خط‌های کوتاه (عنوان). خط بلند = توضیح/معرفی کتاب، جستجو رو شلوغ می‌کنه
+// (مثلاً معرفی کتاب یادگیری ماشین که «شبکه‌های عصبی» داره نباید برای «جزوه شبکه» بیاد)
+const CAPTION_LINE_MAX_WORDS = 12;
 export function captionHead(caption) {
-  return String(caption || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2).join(" ");
+  return String(caption || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2)
+    .filter((l) => l.split(/\s+/).length <= CAPTION_LINE_MAX_WORDS).join(" ");
 }
 export function fileTokens(f) {
-  return tokensOf(`${String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.course || ""} ${f.professor || ""} ${captionHead(f.caption)}`);
+  // «(1)» آخر اسم فایل شماره‌ی کپی دانلوده، نه شماره‌ی درس (وگرنه «ریاضی ۱» به «ریاضی 2 (1)» می‌خوره)
+  const name = String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "").replace(/\s*[(（]\s*[0-9۰-۹]{1,2}\s*[)）]\s*$/, "");
+  return tokensOf(`${name} ${f.course || ""} ${f.professor || ""} ${captionHead(f.caption)}`);
 }
 
 // نام فایل بی‌معنی: هیچ کلمه‌ی ۳حرفی‌ای جز کلمه‌های عمومی (scan، IMG، فایل…) نداره
