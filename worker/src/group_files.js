@@ -146,9 +146,11 @@ export async function searchFiles(env, terms) {
   if (!terms.length) return [];
   const score = new Map();
   for (const t of terms) {
+    // عدد دقیق («ریاضی ۱» نباید به «11-24» تاریخ اسم فایل بخوره)؛ کلمه با پیشوند
+    const exact = /^\d+$/.test(t);
     const { results } = await env.DB.prepare(
       "SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?"
-    ).bind(t, `${t}\uffff`, PER_TERM).all();
+    ).bind(t, exact ? `${t}\u0000` : `${t}\uffff`, PER_TERM).all();
     for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
   }
   const need = terms.length <= 2 ? terms.length : terms.length - 1;

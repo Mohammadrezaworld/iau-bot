@@ -174,6 +174,12 @@ ok("file is found by the written caption, button shows it", r?.reply_markup?.inl
 sent.length = 0; await text(315, "جزوه معادلات دیفرانسیل صالحی کسی داره؟", 4015);
 ok("old tokens of a re-labelled file are dropped", !replies().some((x) => JSON.stringify(x.reply_markup || {}).includes("/555/14")));
 
+// عدد دقیق: «ریاضی ۱» فایل ریاضی ۲ با تاریخ 11-24 توی اسم رو جلو نمی‌ندازه
+await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 501, file_name: "CamScanner 11-24-2024.pdf", caption: "جزوه ریاضی 2 استاد جلال حسن زاده", file_key: "k501", date_utc: 1 });
+await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 500, file_name: "CamScanner 12-28-2023.pdf", caption: "جزوه ریاضی ۱ استاد حسن زاده", file_key: "k500", date_utc: 1 });
+sent.length = 0; await text(316, "جزوه ریاضی ۱ حسن زاده کسی داره؟", 4016);
+ok("single-digit course number matches exactly, not as a date prefix", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/500");
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
