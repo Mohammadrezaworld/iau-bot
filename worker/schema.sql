@@ -395,6 +395,8 @@ CREATE TABLE IF NOT EXISTS group_files (
   caption     TEXT NOT NULL DEFAULT '',
   file_key    TEXT NOT NULL DEFAULT '',
   date_utc    INTEGER NOT NULL,
+  course      TEXT NOT NULL DEFAULT '',   -- درس، وقتی دستی مشخص شده (فایل بی‌نام یا بی‌کپشن)
+  professor   TEXT NOT NULL DEFAULT '',   -- استاد، همین‌طور
   UNIQUE (chat_id, message_id)
 );
 

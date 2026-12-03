@@ -1,51 +1,111 @@
-// ورود یک‌باره‌ی جزوه‌های قدیمی گروه از خروجی JSON تلگرام دسکتاپ (بدون فایل‌ها) به ایندکس جستجو.
-// خروجی: فایل SQL که فقط INSERT OR IGNORE داره (اجرای دوباره بی‌اثره و چیزی پاک نمی‌کنه).
+// ورود یک‌باره‌ی جزوه‌های فعلی گروه از خروجی JSON تلگرام دسکتاپ (بدون فایل‌ها) به ایندکس جستجو.
 //
-// ۱. Telegram Desktop → گروه → ⋮ → Export chat history → فقط Format: JSON (همه‌ی تیک‌های رسانه برداشته شوند)
-// ۲. node worker/scripts/import_group_export.mjs path/to/result.json > group_import.sql
-//    (اگه شناسه‌ی گروه با -100 شروع نمی‌شه یا فرق داره: --chat-id -100xxxxxxxxxx)
-// ۳. بعد از بررسی و تأیید: cd worker && npx wrangler d1 execute iaut-db --remote --file=../group_import.sql
-import { readFileSync } from "node:fs";
-import { groupDocOf, tokensOf } from "../src/group_files.js";
+// ۱. Telegram Desktop → گروه → ⋮ → Export chat history → Format: JSON، همه‌ی تیک‌های رسانه برداشته شوند
+// ۲. node worker/scripts/import_group_export.mjs result.json --review review.csv > group_import.sql
+//    group_import.sql: همه‌ی فایل‌ها (فقط INSERT OR IGNORE؛ اجرای دوباره بی‌اثره)
+//    review.csv: فایل‌هایی که اسمشون عدد یا نامفهومه یا کپشن ندارن؛ ستون‌های «درس» و «استاد» رو پر کن.
+//    فایل بی‌ربط (جزوه نیست): توی ستون «درس» فقط - بنویس تا از ایندکس حذف بشه. ردیف خالی دست نمی‌خوره.
+// ۳. node worker/scripts/import_group_export.mjs result.json --labels review.csv > group_import.sql
+//    همون SQL به‌اضافه‌ی درس و استاد (UPDATE) و حذف ردیف‌های «-».
+// ۴. بعد از بررسی و تأیید: cd worker && npx wrangler d1 execute iaut-db --remote --file=../group_import.sql
+//    (شناسه‌ی گروه فرق داره؟ --chat-id -100xxxxxxxxxx)
+import { readFileSync, writeFileSync } from "node:fs";
+import { groupDocOf, fileTokens, weakFileName } from "../src/group_files.js";
 
 const args = process.argv.slice(2);
-const file = args.find((a) => !a.startsWith("--"));
-const chatArg = args.includes("--chat-id") ? args[args.indexOf("--chat-id") + 1] : null;
+const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
+const file = args.find((a, i) => !a.startsWith("--") && !(i > 0 && args[i - 1].startsWith("--")));
 if (!file) {
-  console.error("استفاده: node worker/scripts/import_group_export.mjs result.json [--chat-id -100…]");
+  console.error("استفاده: node worker/scripts/import_group_export.mjs result.json [--review review.csv] [--labels review.csv] [--chat-id -100…]");
   process.exit(2);
 }
 
 const data = JSON.parse(readFileSync(file, "utf8"));
-const chatId = chatArg || (String(data.id || "").startsWith("-") ? String(data.id) : `-100${data.id}`);
+const chatId = opt("--chat-id") || (String(data.id || "").startsWith("-") ? String(data.id) : `-100${data.id}`);
 if (!/^-100\d{1,20}$/.test(chatId)) {
   console.error(`شناسه‌ی گروه نامعتبره: ${chatId} (با --chat-id بده)`);
   process.exit(2);
+}
+const link = (id) => `https://t.me/c/${chatId.slice(4)}/${id}`;
+
+// CSV ساده با پشتیبانی از "…" (خروجی اکسل و Google Sheets)
+function parseCsv(text) {
+  const rows = []; let row = []; let cell = ""; let q = false;
+  const s = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (q) {
+      if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') q = false; else cell += c;
+    } else if (c === '"') q = true;
+    else if (c === ",") { row.push(cell); cell = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && s[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += c;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim()));
+}
+const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
+const HEAD = ["message_id", "لینک", "تاریخ", "نام فایل", "کپشن", "دلیل", "درس", "استاد"];
+
+// برچسب‌های دستی: message_id → { course, professor, skip }
+const labels = new Map();
+if (opt("--labels")) {
+  const rows = parseCsv(readFileSync(opt("--labels"), "utf8"));
+  const h = rows.shift() || [];
+  const iId = h.indexOf("message_id"), iC = h.indexOf("درس"), iP = h.indexOf("استاد");
+  if (iId < 0 || iC < 0 || iP < 0) { console.error("ستون‌های message_id، درس و استاد پیدا نشد"); process.exit(2); }
+  for (const r of rows) {
+    const id = Number(r[iId]);
+    const course = String(r[iC] || "").trim(), professor = String(r[iP] || "").trim();
+    if (!Number.isSafeInteger(id) || (!course && !professor)) continue;
+    labels.set(id, course === "-" ? { skip: true } : { course, professor });
+  }
 }
 
 // متن پیام در خروجی تلگرام یا رشته است یا آرایه‌ای از تکه‌ها
 const textOf = (t) => (Array.isArray(t) ? t.map((p) => (typeof p === "string" ? p : p.text || "")).join("") : String(t || ""));
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
+const where = (id) => `chat_id = ${q(chatId)} AND message_id = ${Number(id)}`;
 
-const out = ["-- ورود جزوه‌های قدیمی گروه از خروجی تلگرام دسکتاپ", `-- گروه: ${chatId}`];
-let n = 0;
+const out = ["-- ورود جزوه‌های گروه از خروجی تلگرام دسکتاپ", `-- گروه: ${chatId}`];
+const review = [HEAD.map(csvCell).join(",")];
+let n = 0, weak = 0, labeled = 0, skipped = 0;
 for (const m of data.messages || []) {
   if (m.type !== "message" || (!m.file_name && !m.mime_type)) continue;
   if (m.media_type && m.media_type !== "document") continue; // ویدیو، صدا، استیکر و… نه
   const doc = groupDocOf({ document: { file_name: m.file_name || "", mime_type: m.mime_type || "" } });
   if (!doc) continue;
-  const caption = textOf(m.text).slice(0, 1000);
+  const id = Number(m.id);
+  const caption = textOf(m.text).trim().slice(0, 1000);
   const date = Number(m.date_unixtime) || Math.floor(Date.parse(m.date) / 1000) || 0;
+  const lab = labels.get(id);
+  if (lab && lab.skip) {
+    out.push(`DELETE FROM group_file_tokens WHERE file_id IN (SELECT id FROM group_files WHERE ${where(id)});`);
+    out.push(`DELETE FROM group_files WHERE ${where(id)};`);
+    skipped += 1;
+    continue;
+  }
+  const course = lab ? lab.course : "", professor = lab ? lab.professor : "";
   out.push(
-    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc) VALUES ('group', ${q(chatId)}, ${Number(m.id)}, ${q(doc.file_name)}, ${q(caption)}, '', ${date});`
+    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc, course, professor) VALUES ('group', ${q(chatId)}, ${id}, ${q(doc.file_name)}, ${q(caption)}, '', ${date}, ${q(course)}, ${q(professor)});`
   );
-  const tokens = tokensOf(`${doc.file_name.replace(/\.[a-z0-9]{1,5}$/i, "")} ${caption}`);
-  for (const t of tokens) {
-    out.push(
-      `INSERT OR IGNORE INTO group_file_tokens (token, file_id) SELECT ${q(t)}, id FROM group_files WHERE chat_id = ${q(chatId)} AND message_id = ${Number(m.id)};`
-    );
+  if (lab) {
+    out.push(`UPDATE group_files SET course = ${q(course)}, professor = ${q(professor)} WHERE ${where(id)};`);
+    labeled += 1;
+  }
+  for (const t of fileTokens({ file_name: doc.file_name, caption, course, professor })) {
+    out.push(`INSERT OR IGNORE INTO group_file_tokens (token, file_id) SELECT ${q(t)}, id FROM group_files WHERE ${where(id)};`);
   }
   n += 1;
+  // فهرست بررسی دستی: اسم عددی/نامفهوم یا بدون کپشن
+  const reasons = [];
+  if (weakFileName(doc.file_name)) reasons.push("اسم نامفهوم");
+  if (!caption) reasons.push("بدون کپشن");
+  if (reasons.length) {
+    weak += 1;
+    review.push([id, link(id), m.date || "", doc.file_name, caption, reasons.join(" و "), course, professor].map(csvCell).join(","));
+  }
 }
 process.stdout.write(out.join("\n") + "\n");
-console.error(`${n} فایل آماده‌ی ورود شد.`);
+if (opt("--review")) writeFileSync(opt("--review"), "\uFEFF" + review.join("\n") + "\n");
+console.error(`${n} فایل آماده‌ی ورود، ${weak} مورد برای بررسی دستی، ${labeled} برچسب درس/استاد، ${skipped} حذف.`);

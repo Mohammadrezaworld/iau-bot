@@ -11,7 +11,6 @@ const MAX_TERMS = 5; // حداکثر کلمه‌ی جستجو از هر پرسش
 const MAX_WORDS = 20; // پیام بلندتر پرسش جزوه حساب نمی‌شه
 const MAX_RESULTS = 3;
 const PER_TERM = 200; // سقف ردیف برای هر کلمه
-const NOT_FOUND_TTL = 60; // پیام «پیدا نشد» بعد از ۶۰ ثانیه پاک می‌شه
 const nowS = () => Math.floor(Date.now() / 1000);
 
 // کلمه‌های درخواست («کسی داره؟»، «می‌خوام») و کلمه‌های بی‌اثر در جستجو
@@ -91,13 +90,26 @@ export function groupDocOf(msg) {
   return { file_name: name, file_key: String(d.file_unique_id || "") };
 }
 
+// کلمه‌های جستجوی یک فایل: نام فایل (بی‌پسوند) + کپشن + درس و استاد (اگه دستی مشخص شده)
+export function fileTokens(f) {
+  return tokensOf(`${String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.caption || ""} ${f.course || ""} ${f.professor || ""}`);
+}
+
+// نام فایل بی‌معنی: هیچ کلمه‌ی ۳حرفی‌ای جز کلمه‌های عمومی (scan، IMG، فایل…) نداره
+const GENERIC = new Set(["scan", "scanned", "img", "image", "doc", "document", "file", "new", "final", "copy", "photo", "camscanner",
+  "telegram", "whatsapp", "untitled", "download", "اسکن", "فایل", "جدید", "نسخه", "عکس", "کپی"]);
+export function weakFileName(name) {
+  return !tokensOf(String(name || "").replace(/\.[a-z0-9]{1,5}$/i, ""))
+    .some((t) => (t.match(/\p{L}/gu) || []).length >= 3 && !GENERIC.has(t.replace(/\d+$/, "")));
+}
+
 // ثبت یک فایل در ایندکس (تکراری بی‌اثره: UNIQUE(chat_id, message_id))
 export async function indexFile(env, f) {
-  const tokens = tokensOf(`${f.file_name.replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.caption || ""}`);
+  const tokens = fileTokens(f);
   const ins = await env.DB.prepare(
-    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
-  ).bind(f.source, String(f.chat_id), f.message_id, f.file_name || "", String(f.caption || "").slice(0, 1000), f.file_key || "", f.date_utc || nowS()).run();
+    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc, course, professor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(f.source, String(f.chat_id), f.message_id, f.file_name || "", String(f.caption || "").slice(0, 1000), f.file_key || "", f.date_utc || nowS(), f.course || "", f.professor || "").run();
   if (!ins || !ins.meta || !ins.meta.changes) return false;
   const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?")
     .bind(String(f.chat_id), f.message_id).first();
@@ -144,7 +156,7 @@ export async function searchFiles(env, terms) {
     .sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, 20).map(([id]) => id);
   if (!ids.length) return [];
   const { results } = await env.DB.prepare(
-    `SELECT id, source, chat_id, message_id, file_name, caption, file_key FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
+    `SELECT id, source, chat_id, message_id, file_name, caption, file_key, course, professor FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
   ).bind(...ids).all();
   const byId = new Map(results.map((r) => [r.id, r]));
   const seen = new Set();
@@ -172,27 +184,16 @@ export function fileLink(env, r) {
 }
 
 function labelOf(r, i) {
-  const base = r.file_name || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
+  const named = [r.course, r.professor].filter(Boolean).join(" — ");
+  const base = named || r.file_name || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
   return Array.from(base).slice(0, 60).join("");
 }
 
-// پرسش جزوه در گروه: true یعنی پیام مصرف شد (پاسخ داده شد یا «پیدا نشد» گفته شد)
+// پرسش جزوه در گروه: فقط وقتی چیزی پیدا بشه ریپلای می‌کنه
 export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
   const found = await searchFiles(env, terms);
-  if (!found.length) {
-    const sent = await tg(env, "sendMessage", {
-      chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
-      text: "توی فایل‌های گروه و کانال پیدا نشد. از /jozve هم می‌تونی بگردی.",
-    });
-    if (sent && sent.message_id) {
-      await env.DB.prepare(
-        `INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?)
-         ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc`
-      ).bind(msg.chat.id, sent.message_id, nowS() + NOT_FOUND_TTL).run();
-    }
-    return true;
-  }
+  if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))
     .filter((x) => x.url)
