@@ -1,0 +1,132 @@
+// جزوه‌های گروه: ثبت فایل‌های گروه و کانال، پاسخ به «جزوه‌ی … کسی داره؟» با لینک پست، ورود خروجی تلگرام دسکتاپ
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, writeFileSync, mkdtempSync } from "fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath as __ftp } from "node:url";
+const WORKER = __ftp(new URL("..", import.meta.url));
+const worker = (await import(WORKER + "src/index.js")).default;
+const { webhookSecret } = await import(WORKER + "src/telegram.js");
+const G = await import(WORKER + "src/group_files.js");
+const schema = readFileSync(WORKER + "schema.sql", "utf8");
+const raw = new DatabaseSync(":memory:");
+raw.exec(schema);
+const wrap = (sql) => { const make = (args) => ({ first: async () => raw.prepare(sql).get(...args) ?? null, all: async () => ({ results: raw.prepare(sql).all(...args) }), run: async () => { const r = raw.prepare(sql).run(...args); return { meta: { changes: Number(r.changes) } }; } }); return { ...make([]), bind: (...a) => make(a) }; };
+const sent = []; let mid = 900;
+globalThis.fetch = async (u, o) => {
+  const m = String(u).split("/").pop(); const b = o && o.body ? JSON.parse(o.body) : {};
+  sent.push({ m, ...b });
+  return Response.json({ ok: true, result: { message_id: ++mid } });
+};
+const CH = "-1004434418889";
+const env = { TELEGRAM_BOT_TOKEN: "1:T", OWNER_ID: "5", JOZVE_CHANNEL: CH, JOZVE_PUBLIC_USERNAME: "iautcloud", DB: { prepare: wrap } };
+const secret = await webhookSecret(env);
+const hook = (u) => worker.fetch(new Request("https://x/tg-webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(u) }), env);
+raw.exec("INSERT INTO settings (key,value) VALUES ('group_id','-100555')");
+raw.exec("INSERT INTO settings (key,value) VALUES ('quiet','2-6')");
+let fails = 0; const ok = (n, c) => { console.log((c ? "PASS " : "FAIL ") + n); if (!c) fails++; };
+const GROUP = { id: -100555, type: "supergroup" };
+const text = (uid, t, id) => hook({ message: { message_id: id, date: 1, chat: GROUP, from: { id: uid }, text: t } });
+const doc = (uid, id, file_name, caption, key, mime = "application/pdf") =>
+  hook({ message: { message_id: id, date: 1, chat: GROUP, from: { id: uid }, caption, document: { file_name, mime_type: mime, file_unique_id: key } } });
+const files = () => raw.prepare("SELECT * FROM group_files ORDER BY id").all();
+const replies = () => sent.filter((x) => x.m === "sendMessage");
+
+// ۱. تشخیص پرسش
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+ok("plain request gives search terms", eq(G.parseJozveRequest("جزوه مدار منطقی کسی داره؟"), ["مدار", "منطقی"]));
+ok("colloquial request with zwnj and Persian digits", eq(G.parseJozveRequest("سلام بچه‌ها جزوه‌ی ریاضی ۲ رو کسی داره"), ["ریاضی", "2"]));
+ok("exam-sample request is recognised", eq(G.parseJozveRequest("نمونه سوال فیزیک کسی داره؟"), ["فیزیک"]));
+ok("Arabic ye/kaf normalised", eq(G.parseJozveRequest("جزوه مدار منطقي كسي داره؟"), ["مدار", "منطقی"]));
+const notReq = ["جزوه رو فرستادم", "/jozve", "کلاس امروز هست؟", "", "جزوه " + "خیلی ".repeat(25) + "کسی داره؟"];
+ok("statements, commands, unrelated and long messages are not requests", notReq.every((t) => G.parseJozveRequest(t) === null));
+ok("request without a subject has no terms", eq(G.parseJozveRequest("جزوه کسی داره؟"), []));
+
+// ۲. ثبت فایل گروه
+sent.length = 0;
+await doc(201, 3001, "Madar_Manteghi_S1.pdf", "جزوه مدار منطقی دکتر احمدی", "U1");
+await doc(202, 3002, "riazi2.docx", "ریاضی ۲ فصل سوم", "U2", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+await hook({ message: { message_id: 3003, date: 1, chat: GROUP, from: { id: 203 }, caption: "مدار", photo: [{ file_id: "p" }] } });
+await hook({ message: { message_id: 3004, date: 1, chat: GROUP, from: { id: 203 }, document: { file_name: "song.mp3", mime_type: "audio/mpeg" } } });
+await hook({ message: { message_id: 3005, date: 1, chat: { id: -100777, type: "supergroup" }, from: { id: 203 }, document: { file_name: "madar.pdf", mime_type: "application/pdf" } } });
+ok("pdf and docx in our group are indexed", files().length === 2 && files()[0].message_id === 3001 && files()[1].message_id === 3002);
+ok("indexing sends nothing to the group", replies().length === 0);
+await doc(201, 3001, "Madar_Manteghi_S1.pdf", "جزوه مدار منطقی دکتر احمدی", "U1");
+ok("same message twice is indexed once", files().length === 2);
+
+// ۳. پاسخ با لینک پست
+sent.length = 0; await text(301, "جزوه مدار منطقی کسی داره؟", 4001);
+let r = replies()[0];
+ok("request gets a reply to the question", !!r && r.reply_to_message_id === 4001);
+ok("reply links the group post", !!r && r.reply_markup.inline_keyboard[0][0].url === "https://t.me/c/555/3001");
+ok("question message is kept", !sent.some((x) => x.m === "deleteMessage" && x.message_id === 4001));
+sent.length = 0; await text(302, "جزوه‌های مدارهای منطقی کسی داره؟", 4002);
+ok("plural forms still match", (replies()[0]?.reply_markup?.inline_keyboard || []).some((b) => b[0].url.endsWith("/3001")));
+
+// ۴. تکراری: همان فایل دو بار فرستاده شده → یک نتیجه (جدیدتر)
+await doc(204, 3010, "Madar_Manteghi_S1.pdf", "", "U1");
+sent.length = 0; await text(303, "جزوه مدار منطقی کسی داره؟", 4003);
+r = replies()[0];
+ok("same file posted twice is listed once, newest", !!r && r.reply_markup.inline_keyboard.length === 1 && r.reply_markup.inline_keyboard[0][0].url.endsWith("/3010"));
+
+// ۵. ضداسپم: همان کاربر در ۳۰ ثانیه
+sent.length = 0; await text(303, "جزوه ریاضی کسی داره؟", 4004);
+ok("second request within 30s from the same user is ignored", replies().length === 0);
+
+// ۶. پیدا نشد: پیام موقت ۶۰ ثانیه‌ای
+sent.length = 0; await text(304, "جزوه شیمی آلی کسی داره؟", 4005);
+r = replies()[0];
+ok("not-found reply mentions /jozve", !!r && r.text.includes("/jozve") && r.reply_to_message_id === 4005);
+ok("not-found reply is scheduled for deletion", raw.prepare("SELECT COUNT(*) AS n FROM metro_messages").get().n >= 1);
+
+// ۷. بدون موضوع: بی‌جواب
+sent.length = 0; await text(305, "جزوه کسی داره؟", 4006);
+ok("request without a subject gets no reply", replies().length === 0);
+
+// ۸. فایل کانال جزوه هم پیدا می‌شه (لینک کانال عمومی)
+sent.length = 0;
+await hook({ channel_post: { message_id: 77, chat: { id: Number(CH), type: "channel" }, caption: "سیستم عامل | رضایی", document: { file_name: "os.pdf", file_size: 10 } } });
+sent.length = 0; await text(306, "جزوه سیستم عامل رضایی کسی داره؟", 4007);
+r = replies()[0];
+ok("channel file is found with its public channel link", !!r && r.reply_markup.inline_keyboard.some((b) => b[0].url === "https://t.me/iautcloud/77"));
+
+// ۹. /jozve_reindex فایل‌های قبلی کانال رو اضافه می‌کنه (تکراری‌ها نه)
+raw.prepare("INSERT INTO exam_files (course, professor, title, file_name, file_size, channel_msg_id, created_utc) VALUES ('معماری کامپیوتر','کریمی','۱۴۰۲','',0,88,1)").run();
+sent.length = 0;
+await hook({ message: { message_id: 5, date: 1, chat: { id: 5, type: "private" }, from: { id: 5 }, text: "/jozve_reindex" } });
+ok("owner reindex adds only the new channel file", replies().some((x) => x.text.includes("1 فایل")));
+sent.length = 0; await text(307, "نمونه سوال معماری کامپیوتر کسی داره؟", 4008);
+ok("reindexed exam file is found", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/iautcloud/88");
+
+// ۱۰. ساعت سکوت: فایل ثبت می‌شه، هیچ پیامی نمی‌ره
+raw.exec("UPDATE settings SET value = '11-13' WHERE key = 'quiet'");
+sent.length = 0;
+await doc(208, 3020, "shabake.pdf", "جزوه شبکه", "U9");
+await text(309, "جزوه شبکه کسی داره؟", 4009);
+ok("quiet hours: file is indexed", files().some((f) => f.message_id === 3020));
+ok("quiet hours: nothing is sent", sent.filter((x) => x.m !== "getMe").length === 0);
+raw.exec("UPDATE settings SET value = '2-6' WHERE key = 'quiet'");
+
+// ۱۱. ورود خروجی تلگرام دسکتاپ: SQL قابل اجرای دوباره
+const dir = mkdtempSync(join(tmpdir(), "gimp-"));
+const exp = { name: "g", type: "private_supergroup", id: 555, messages: [
+  { id: 10, type: "message", date_unixtime: "1700000000", file: "(File not included)", file_name: "Fizik1.pdf", mime_type: "application/pdf", text: "جزوه فیزیک ۱" },
+  { id: 11, type: "message", date_unixtime: "1700000001", file: "(File not included)", file_name: "v.mp4", mime_type: "video/mp4", media_type: "video_file", text: "" },
+  { id: 12, type: "message", date_unixtime: "1700000002", text: [{ type: "plain", text: "سلام" }] },
+  { id: 13, type: "message", date_unixtime: "1700000003", file: "(File not included)", file_name: "amar.pptx", mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", text: [{ type: "bold", text: "آمار" }, " و احتمال"] },
+] };
+writeFileSync(join(dir, "result.json"), JSON.stringify(exp));
+const run = spawnSync(process.execPath, [WORKER + "scripts/import_group_export.mjs", join(dir, "result.json")], { encoding: "utf8" });
+ok("import script succeeds", run.status === 0);
+raw.exec(run.stdout); raw.exec(run.stdout);
+const imported = raw.prepare("SELECT message_id, chat_id FROM group_files WHERE message_id IN (10,11,12,13) ORDER BY message_id").all();
+ok("import keeps only documents, with the -100 chat id", imported.length === 2 && imported[0].chat_id === "-100555" && imported[1].message_id === 13);
+sent.length = 0; await text(310, "جزوه آمار و احتمال کسی داره؟", 4010);
+ok("imported file is found with its original post link", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/13");
+
+// ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
+sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
+ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
+
+console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

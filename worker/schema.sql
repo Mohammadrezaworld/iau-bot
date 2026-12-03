@@ -384,3 +384,25 @@ INSERT OR IGNORE INTO update_queue (update_id, state, attempts, lease, payload, 
   FROM processed_updates
   WHERE NOT EXISTS (SELECT 1 FROM schema_migrations WHERE name = 'processed_to_queue_v2');
 INSERT OR IGNORE INTO schema_migrations (name, at_utc) VALUES ('processed_to_queue_v2', CAST(strftime('%s', 'now') AS INTEGER));
+
+-- جزوه‌های گروه و کانال برای پاسخ به پرسش «جزوه‌ی … کسی داره؟» (source: group | channel)
+CREATE TABLE IF NOT EXISTS group_files (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  source      TEXT NOT NULL,
+  chat_id     TEXT NOT NULL,
+  message_id  INTEGER NOT NULL,
+  file_name   TEXT NOT NULL DEFAULT '',
+  caption     TEXT NOT NULL DEFAULT '',
+  file_key    TEXT NOT NULL DEFAULT '',
+  date_utc    INTEGER NOT NULL,
+  UNIQUE (chat_id, message_id)
+);
+
+-- توکن‌های جستجو (کلمه‌های نام فایل و کپشن، یکسان‌شده)؛ جستجوی پیشوندی روی کلید اصلی
+CREATE TABLE IF NOT EXISTS group_file_tokens (
+  token    TEXT NOT NULL,
+  file_id  INTEGER NOT NULL,
+  PRIMARY KEY (token, file_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS group_file_tokens_file ON group_file_tokens (file_id);
+CREATE INDEX IF NOT EXISTS group_files_key ON group_files (file_key, id);

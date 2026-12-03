@@ -1,0 +1,228 @@
+// جزوه‌های گروه: فایل‌هایی که اعضا توی گروه می‌فرستن ثبت می‌شن (نام فایل + کپشن)،
+// و وقتی کسی بپرسه «جزوه‌ی مدار کسی داره؟» ربات لینک حداکثر ۳ پست پیدا‌شده رو ریپلای می‌کنه.
+// فایل‌های کانال جزوه (jozve_files و exam_files) هم توی همین ایندکس هستن (source = 'channel').
+// جستجو متنیه (توکن + پیشوند)، نه معنایی؛ هر کوئری با PRIMARY KEY جدول توکن‌ها اجرا می‌شه (بدون SCAN).
+import { tg } from "./telegram.js";
+
+const FILE_EXT = new Set(["pdf", "doc", "docx", "ppt", "pptx", "zip", "rar", "7z", "xls", "xlsx"]);
+const FILE_MIME = /^application\/(pdf|msword|vnd\.openxmlformats|vnd\.ms-|zip|x-rar|x-7z|vnd\.rar)/;
+const MAX_TOKENS = 40; // حداکثر توکن برای هر فایل
+const MAX_TERMS = 5; // حداکثر کلمه‌ی جستجو از هر پرسش
+const MAX_WORDS = 20; // پیام بلندتر پرسش جزوه حساب نمی‌شه
+const MAX_RESULTS = 3;
+const PER_TERM = 200; // سقف ردیف برای هر کلمه
+const NOT_FOUND_TTL = 60; // پیام «پیدا نشد» بعد از ۶۰ ثانیه پاک می‌شه
+const nowS = () => Math.floor(Date.now() / 1000);
+
+// کلمه‌های درخواست («کسی داره؟»، «می‌خوام») و کلمه‌های بی‌اثر در جستجو
+const REQUEST_WORDS = new Set([
+  "داره", "دارین", "دارید", "دارن", "داری", "دارد", "میخوام", "میخواستم", "خوام", "خواستم", "خواستن", "لازم", "نیاز",
+  "بفرسته", "بفرستین", "بفرستید", "بفرستی", "بفرستن", "میشه", "کجاست", "کسی", "هست", "هستش", "دارم",
+]);
+const STOP_WORDS = new Set([
+  ...REQUEST_WORDS,
+  "نمونه", "سوال", "سوالات", "سوالای", "فایل", "pdf", "doc", "docx", "ppt", "pptx", "zip", "rar",
+  "استاد", "درس", "دکتر", "مهندس", "لطفا", "ممنون", "مرسی", "سلام", "دوستان", "بچه", "عزیزان", "همگی", "سپاس",
+  "کی", "اگه", "اگر", "یه", "یک", "رو", "را", "از", "با", "برای", "واسه", "این", "اون", "ان", "هم", "و", "یا", "که",
+  "به", "در", "تو", "توی", "کجا", "پیدا", "کنم", "کنید", "کنه", "کنین", "من", "ما", "شما", "مال", "اینجا", "گروه",
+  "جلسه", "ترم", "خب", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
+]);
+
+// یکسان‌سازی فارسی/عربی، ارقام، نیم‌فاصله و علائم
+export function normFa(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[يى]/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[ةۀ]/g, "ه")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ؤ/g, "و")
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+// «مدارهای» و «مدارها» → «مدار» (فقط وقتی ریشه حداقل ۳ حرفه)
+function stem(w) {
+  for (const suf of ["های", "ها"]) {
+    if (w.length - suf.length >= 3 && w.endsWith(suf)) return w.slice(0, -suf.length);
+  }
+  return w;
+}
+
+const isJozveWord = (w) => w.startsWith("جزو");
+
+// توکن‌های قابل جستجو: بدون کلمه‌های بی‌اثر، «جزوه»، و کلمه‌های تک‌حرفی
+export function tokensOf(text) {
+  const out = [];
+  for (const raw of normFa(text).split(" ")) {
+    // عدد تک‌رقمی («ریاضی ۲») نگه داشته می‌شه؛ حرف تنها نه
+    if ((raw.length < 2 && !/^\d$/.test(raw)) || STOP_WORDS.has(raw) || isJozveWord(raw)) continue;
+    const w = stem(raw);
+    if (!out.includes(w)) out.push(w);
+    if (out.length >= MAX_TOKENS) break;
+  }
+  return out;
+}
+
+// پرسش جزوه: کلمه‌ای که با «جزو» شروع بشه (یا «نمونه سوال») + علامت سؤال یا کلمه‌ی درخواست؛ خروجی کلمه‌های جستجو یا null
+export function parseJozveRequest(text) {
+  const raw = String(text || "");
+  if (!raw || raw.startsWith("/")) return null;
+  const words = normFa(raw).split(" ").filter(Boolean);
+  if (!words.length || words.length > MAX_WORDS) return null;
+  // «جزوه…» یا «نمونه سوال»
+  const wantsFile = words.some(isJozveWord) || (words.includes("نمونه") && words.some((w) => w.startsWith("سوال")));
+  if (!wantsFile) return null;
+  const asks = /[؟?]/.test(raw) || words.some((w) => REQUEST_WORDS.has(w));
+  if (!asks) return null;
+  return tokensOf(raw).slice(0, MAX_TERMS);
+}
+
+// فایل قابل ثبت پیام گروه (PDF، Word، PowerPoint، Excel، ZIP/RAR)
+export function groupDocOf(msg) {
+  const d = msg && msg.document;
+  if (!d) return null;
+  const name = String(d.file_name || "");
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  if (!FILE_EXT.has(ext) && !FILE_MIME.test(String(d.mime_type || ""))) return null;
+  return { file_name: name, file_key: String(d.file_unique_id || "") };
+}
+
+// ثبت یک فایل در ایندکس (تکراری بی‌اثره: UNIQUE(chat_id, message_id))
+export async function indexFile(env, f) {
+  const tokens = tokensOf(`${f.file_name.replace(/\.[a-z0-9]{1,5}$/i, "")} ${f.caption || ""}`);
+  const ins = await env.DB.prepare(
+    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(f.source, String(f.chat_id), f.message_id, f.file_name || "", String(f.caption || "").slice(0, 1000), f.file_key || "", f.date_utc || nowS()).run();
+  if (!ins || !ins.meta || !ins.meta.changes) return false;
+  const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?")
+    .bind(String(f.chat_id), f.message_id).first();
+  if (!row) return false;
+  for (const t of tokens) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, row.id).run();
+  }
+  // همان فایل که دوباره (مثلاً بی‌کپشن) فرستاده شده: کلمه‌های نسخه‌های قبلی رو هم می‌گیره تا جدیدترین لینک پیدا بشه
+  if (f.file_key) {
+    const { results: prev } = await env.DB.prepare(
+      "SELECT id FROM group_files WHERE file_key = ? AND id < ? ORDER BY id DESC LIMIT 5"
+    ).bind(f.file_key, row.id).all();
+    for (const p of prev) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO group_file_tokens (token, file_id) SELECT token, ? FROM group_file_tokens WHERE file_id = ?"
+      ).bind(row.id, p.id).run();
+    }
+  }
+  return true;
+}
+
+// پیام گروه با فایل → ثبت (در ساعت سکوت هم، چون فقط نوشتن در DB است و پیامی فرستاده نمی‌شه)
+export async function indexGroupMessage(env, msg) {
+  const doc = groupDocOf(msg);
+  if (!doc) return false;
+  return indexFile(env, {
+    source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
+    file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, date_utc: msg.date,
+  });
+}
+
+// جستجو: هر کلمه با پیشوند روی کلید اصلی؛ فایلی که همه‌ی کلمه‌ها (یا برای ۳+ کلمه، همه جز یکی) رو داره
+export async function searchFiles(env, terms) {
+  if (!terms.length) return [];
+  const score = new Map();
+  for (const t of terms) {
+    const { results } = await env.DB.prepare(
+      "SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?"
+    ).bind(t, `${t}\uffff`, PER_TERM).all();
+    for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
+  }
+  const need = terms.length <= 2 ? terms.length : terms.length - 1;
+  const ids = [...score.entries()].filter(([, n]) => n >= need)
+    .sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, 20).map(([id]) => id);
+  if (!ids.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT id, source, chat_id, message_id, file_name, caption, file_key FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
+  ).bind(...ids).all();
+  const byId = new Map(results.map((r) => [r.id, r]));
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (!r) continue;
+    const key = r.file_key || normFa(r.file_name) || `m${r.id}`;
+    if (seen.has(key)) continue; // یک فایل که چند بار فرستاده شده فقط یک بار (جدیدترین)
+    seen.add(key);
+    out.push(r);
+    if (out.length >= MAX_RESULTS) break;
+  }
+  return out;
+}
+
+// لینک پست: سوپرگروه خصوصی (فقط اعضا) یا کانال عمومی جزوه
+export function fileLink(env, r) {
+  if (r.source === "channel") {
+    const u = env.JOZVE_PUBLIC_USERNAME || "";
+    return u ? `https://t.me/${u}/${r.message_id}` : null;
+  }
+  const s = String(r.chat_id);
+  return s.startsWith("-100") ? `https://t.me/c/${s.slice(4)}/${r.message_id}` : null;
+}
+
+function labelOf(r, i) {
+  const base = r.file_name || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
+  return Array.from(base).slice(0, 60).join("");
+}
+
+// پرسش جزوه در گروه: true یعنی پیام مصرف شد (پاسخ داده شد یا «پیدا نشد» گفته شد)
+export async function answerJozveRequest(env, msg, terms) {
+  if (!terms || !terms.length) return false;
+  const found = await searchFiles(env, terms);
+  if (!found.length) {
+    const sent = await tg(env, "sendMessage", {
+      chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
+      text: "توی فایل‌های گروه و کانال پیدا نشد. از /jozve هم می‌تونی بگردی.",
+    });
+    if (sent && sent.message_id) {
+      await env.DB.prepare(
+        `INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?)
+         ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc`
+      ).bind(msg.chat.id, sent.message_id, nowS() + NOT_FOUND_TTL).run();
+    }
+    return true;
+  }
+  const rows = found
+    .map((r, i) => ({ r, i, url: fileLink(env, r) }))
+    .filter((x) => x.url)
+    .map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
+  if (!rows.length) return false;
+  await tg(env, "sendMessage", {
+    chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
+    text: "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:",
+    reply_markup: { inline_keyboard: rows },
+  });
+  return true;
+}
+
+// ثبت فایل‌های کانال جزوه در همین ایندکس (از handleJozvePost و /jozve_reindex)
+export async function indexChannelFile(env, row, kindLabel) {
+  return indexFile(env, {
+    source: "channel", chat_id: env.JOZVE_CHANNEL, message_id: row.channel_msg_id,
+    file_name: row.file_name || "", caption: [kindLabel, row.course, row.professor, row.title].filter(Boolean).join(" "),
+    file_key: "", date_utc: row.created_utc || nowS(),
+  });
+}
+
+// بازسازی ایندکس کانال (جدول‌های کوچک و محدود جزوه و نمونه‌سوال؛ فقط مالک)
+export async function reindexChannel(env) {
+  let n = 0;
+  for (const [table, label] of [["jozve_files", "جزوه"], ["exam_files", "نمونه سوال"]]) {
+    const { results } = await env.DB.prepare(
+      `SELECT course, professor, title, file_name, channel_msg_id, created_utc FROM ${table}`
+    ).all();
+    for (const r of results) if (await indexChannelFile(env, r, label)) n += 1;
+  }
+  return n;
+}
