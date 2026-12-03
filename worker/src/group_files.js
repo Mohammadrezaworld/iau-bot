@@ -131,10 +131,16 @@ export async function indexFile(env, f) {
   return true;
 }
 
+// بولتن (برنامه/شماره کلاس دانشکده‌ها و ساختمان‌ها، بولتن معارف) جزوه نیست و ثبت نمی‌شه
+const BULLETIN = /بولتن|بلتن|bult[ae]n|bolt[ae]n|bulletin|برنامه کلاس|شماره کلاس/;
+export function isBulletin(fileName, caption) {
+  return BULLETIN.test(normFa(`${fileName || ""} ${caption || ""}`));
+}
+
 // پیام گروه با فایل → ثبت (در ساعت سکوت هم، چون فقط نوشتن در DB است و پیامی فرستاده نمی‌شه)
 export async function indexGroupMessage(env, msg) {
   const doc = groupDocOf(msg);
-  if (!doc) return false;
+  if (!doc || isBulletin(doc.file_name, msg.caption)) return false;
   return indexFile(env, {
     source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
     file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, date_utc: msg.date,

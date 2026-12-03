@@ -12,7 +12,7 @@
 // ۴. بعد از بررسی و تأیید: cd worker && npx wrangler d1 execute iaut-db --remote --file=../group_import.sql
 //    (شناسه‌ی گروه فرق داره؟ --chat-id -100xxxxxxxxxx)
 import { readFileSync, writeFileSync } from "node:fs";
-import { groupDocOf, fileTokens, weakFileName } from "../src/group_files.js";
+import { groupDocOf, fileTokens, weakFileName, isBulletin } from "../src/group_files.js";
 
 const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
@@ -115,7 +115,8 @@ for (const m of data.messages || []) {
   const exportCaption = textOf(m.text).trim().slice(0, 1000);
   const date = Number(m.date_unixtime) || Math.floor(Date.parse(m.date) / 1000) || 0;
   const lab = labels.get(id);
-  if (lab && lab.skip) {
+  // «-» توی فهرست، یا بولتن (برنامه/شماره کلاس، بولتن معارف) که کپشن دستی نگرفته
+  if ((lab && lab.skip) || (!(lab && lab.caption) && isBulletin(doc.file_name, exportCaption))) {
     out.push(`DELETE FROM group_file_tokens WHERE file_id IN (SELECT id FROM group_files WHERE ${where(id)});`);
     out.push(`DELETE FROM group_files WHERE ${where(id)};`);
     skipped += 1;

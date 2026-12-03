@@ -180,6 +180,20 @@ await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 500, f
 sent.length = 0; await text(316, "جزوه ریاضی ۱ حسن زاده کسی داره؟", 4016);
 ok("single-digit course number matches exactly, not as a date prefix", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/500");
 
+// بولتن (برنامه کلاس، بولتن معارف/ساختمان) ثبت نمی‌شه، نه از گروه نه از خروجی
+ok("isBulletin catches bulletins and class schedules", G.isBulletin("بولتن معارف۲.pdf", "") && G.isBulletin("alizadeh.pdf", "🔵 بولتن ساختمان علامه طباطبایی") && G.isBulletin("شنبه.pdf", "🔴برنامه کلاس‌های دانشکده فنی") && G.isBulletin("bultanons.pdf", "") && G.isBulletin("برنامه_کلاسهای_شنبه.pdf", ""));
+ok("isBulletin leaves real notes alone", !G.isBulletin("جزوه ساختمان داده.pdf", "استاد جباری") && !G.isBulletin("مبانی برنامه سازی.pdf", ""));
+const b0 = files().length;
+await G.indexGroupMessage(env, { chat: { id: -100555 }, message_id: 600, date: 1, caption: "🔔بولتن دروس معارف ترم مهر", document: { file_name: "x.pdf", file_unique_id: "b600", mime_type: "application/pdf" } });
+ok("bulletin posted in the group is not indexed", files().length === b0);
+writeFileSync(join(dir, "bul.json"), JSON.stringify({ name: "g", type: "private_supergroup", id: 555, messages: [
+  { id: 700, type: "message", date_unixtime: "1", file: "x", file_name: "بولتن معارف۲.pdf", mime_type: "application/pdf", text: "" },
+  { id: 701, type: "message", date_unixtime: "1", file: "x", file_name: "جزوه گسسته.pdf", mime_type: "application/pdf", text: "" },
+] }));
+const runB = spawnSync(process.execPath, [SCRIPT, join(dir, "bul.json")], { encoding: "utf8" });
+raw.exec(runB.stdout);
+ok("import skips bulletins but keeps notes", runB.status === 0 && !raw.prepare("SELECT 1 FROM group_files WHERE message_id = 700").get() && !!raw.prepare("SELECT 1 FROM group_files WHERE message_id = 701").get());
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
