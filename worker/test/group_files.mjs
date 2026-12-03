@@ -115,20 +115,26 @@ const exp = { name: "g", type: "private_supergroup", id: 555, messages: [
   { id: 11, type: "message", date_unixtime: "1700000001", file: "(File not included)", file_name: "v.mp4", mime_type: "video/mp4", media_type: "video_file", text: "" },
   { id: 12, type: "message", date_unixtime: "1700000002", text: [{ type: "plain", text: "سلام" }] },
   { id: 13, type: "message", date_unixtime: "1700000003", file: "(File not included)", file_name: "amar.pptx", mime_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation", text: [{ type: "bold", text: "آمار" }, " و احتمال"] },
-  { id: 14, type: "message", date_unixtime: "1700000004", file: "(File not included)", file_name: "1403125.pdf", mime_type: "application/pdf", text: "" },
+  { id: 9, type: "message", date_unixtime: "1700000003", from_id: "user7", text: "جزوه معادلات استاد صالحی کسی داره؟" },
+  { id: 14, type: "message", date_unixtime: "1700000004", from_id: "user8", reply_to_message_id: 9, file: "(File not included)", file_name: "1403125.pdf", mime_type: "application/pdf", text: "" },
   { id: 15, type: "message", date_unixtime: "1700000005", file: "(File not included)", file_name: "IMG_77.pdf", mime_type: "application/pdf", text: "" },
   { id: 16, type: "message", date_unixtime: "1700000006", file: "(File not included)", file_name: "tamrin.pdf", mime_type: "application/pdf", text: "" },
+  { id: 17, type: "message", date_unixtime: "1700000007", file: "(File not included)", file_name: "CamScanner 12-28-2023 20.42.pdf", mime_type: "application/pdf", text: "✅جزوه شیمی عمومی استاد نوری" },
 ] };
 writeFileSync(join(dir, "result.json"), JSON.stringify(exp));
 const SCRIPT = WORKER + "scripts/import_group_export.mjs";
 const run = spawnSync(process.execPath, [SCRIPT, join(dir, "result.json"), "--review", join(dir, "review.csv")], { encoding: "utf8" });
 ok("import script succeeds", run.status === 0);
 raw.exec(run.stdout); raw.exec(run.stdout);
-const imported = raw.prepare("SELECT message_id, chat_id FROM group_files WHERE message_id BETWEEN 10 AND 16 ORDER BY message_id").all();
-ok("import keeps only documents, with the -100 chat id", imported.length === 5 && imported[0].chat_id === "-100555" && imported[1].message_id === 13);
+const imported = raw.prepare("SELECT message_id, chat_id FROM group_files WHERE message_id BETWEEN 10 AND 17 ORDER BY message_id").all();
+ok("import keeps only documents, with the -100 chat id", imported.length === 6 && imported[0].chat_id === "-100555" && imported[1].message_id === 13);
 const csv = readFileSync(join(dir, "review.csv"), "utf8");
 const csvIds = csv.split("\n").slice(1).filter(Boolean).map((l) => Number(l.split(",")[0].replace(/"/g, "")));
-ok("review list holds numeric, generic and caption-less files only", JSON.stringify(csvIds) === "[14,15,16]");
+ok("review list holds only unclear names without a useful caption", JSON.stringify(csvIds) === "[14,15]");
+ok("review list suggests the message the file replied to", csv.includes("جزوه معادلات استاد صالحی کسی داره؟"));
+const runAll = spawnSync(process.execPath, [SCRIPT, join(dir, "result.json"), "--review", join(dir, "all.csv"), "--review-all"], { encoding: "utf8" });
+const allIds = readFileSync(join(dir, "all.csv"), "utf8").split("\n").slice(1).filter(Boolean).map((l) => Number(l.split(",")[0].replace(/"/g, "")));
+ok("--review-all adds caption-less files with clear names", runAll.status === 0 && JSON.stringify(allIds) === "[14,15,16]");
 ok("review list has empty course and professor columns", csv.includes('"درس","استاد"') && csv.includes('"https://t.me/c/555/14"'));
 sent.length = 0; await text(310, "جزوه آمار و احتمال کسی داره؟", 4010);
 ok("imported file is found with its original post link", replies()[0]?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/13");
@@ -149,6 +155,10 @@ ok("unlabelled row is untouched", raw.prepare("SELECT course FROM group_files WH
 sent.length = 0; await text(312, "جزوه معادلات دیفرانسیل صالحی کسی داره؟", 4012);
 r = replies()[0];
 ok("labelled file is found by course and professor, button shows them", r?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/14" && r.reply_markup.inline_keyboard[0][0].text === "معادلات دیفرانسیل — دکتر صالحی");
+
+sent.length = 0; await text(313, "جزوه شیمی عمومی نوری کسی داره؟", 4013);
+r = replies()[0];
+ok("unclear file name with a caption: button shows the caption", r?.reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/c/555/17" && r.reply_markup.inline_keyboard[0][0].text.includes("شیمی عمومی استاد نوری"));
 
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);

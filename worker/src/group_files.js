@@ -185,7 +185,9 @@ export function fileLink(env, r) {
 
 function labelOf(r, i) {
   const named = [r.course, r.professor].filter(Boolean).join(" — ");
-  const base = named || r.file_name || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
+  // اسم فایل نامفهوم (CamScanner…، 1_978….pdf) ولی کپشن داره: خط اول کپشن
+  const captionLine = String(r.caption || "").split("\n")[0].trim();
+  const base = named || (captionLine && weakFileName(r.file_name) ? captionLine : r.file_name) || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
   return Array.from(base).slice(0, 60).join("");
 }
 

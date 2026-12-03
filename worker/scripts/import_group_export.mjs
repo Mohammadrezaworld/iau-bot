@@ -3,7 +3,8 @@
 // ۱. Telegram Desktop → گروه → ⋮ → Export chat history → Format: JSON، همه‌ی تیک‌های رسانه برداشته شوند
 // ۲. node worker/scripts/import_group_export.mjs result.json --review review.csv > group_import.sql
 //    group_import.sql: همه‌ی فایل‌ها (فقط INSERT OR IGNORE؛ اجرای دوباره بی‌اثره)
-//    review.csv: فایل‌هایی که اسمشون عدد یا نامفهومه یا کپشن ندارن؛ ستون‌های «درس» و «استاد» رو پر کن.
+//    review.csv: فایل‌هایی که اسمشون عدد یا نامفهومه (--review-all: همه‌ی بی‌کپشن‌ها هم)، با پیشنهاد از
+//    پیام‌های اطراف (پیامی که فایل جوابش بوده، جواب‌ها، متن همان فرستنده تا ۵ دقیقه)؛ ستون‌های «درس» و «استاد» رو پر کن.
 //    فایل بی‌ربط (جزوه نیست): توی ستون «درس» فقط - بنویس تا از ایندکس حذف بشه. ردیف خالی دست نمی‌خوره.
 // ۳. node worker/scripts/import_group_export.mjs result.json --labels review.csv > group_import.sql
 //    همون SQL به‌اضافه‌ی درس و استاد (UPDATE) و حذف ردیف‌های «-».
@@ -45,7 +46,8 @@ function parseCsv(text) {
   return rows.filter((r) => r.some((x) => x.trim()));
 }
 const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
-const HEAD = ["message_id", "لینک", "تاریخ", "نام فایل", "کپشن", "دلیل", "درس", "استاد"];
+const HEAD = ["message_id", "لینک", "تاریخ", "نام فایل", "کپشن", "دلیل", "پیشنهاد از پیام‌های اطراف", "درس", "استاد"];
+const REVIEW_ALL = args.includes("--review-all"); // بی‌کپشن‌های با اسم واضح هم توی فهرست بیان
 
 // برچسب‌های دستی: message_id → { course, professor, skip }
 const labels = new Map();
@@ -66,6 +68,31 @@ if (opt("--labels")) {
 const textOf = (t) => (Array.isArray(t) ? t.map((p) => (typeof p === "string" ? p : p.text || "")).join("") : String(t || ""));
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
 const where = (id) => `chat_id = ${q(chatId)} AND message_id = ${Number(id)}`;
+
+// پیام‌های متنی اطراف یک فایل، برای پیشنهاد درس/استاد: پیامی که فایل جوابش بوده، جواب‌هایی که به فایل داده شده،
+// و متن همان فرستنده تا ۵ دقیقه قبل یا بعد
+const msgs = (data.messages || []).filter((m) => m.type === "message");
+const byId = new Map(msgs.map((m, i) => [m.id, i]));
+const repliesTo = new Map();
+for (const m of msgs) if (m.reply_to_message_id) {
+  if (!repliesTo.has(m.reply_to_message_id)) repliesTo.set(m.reply_to_message_id, []);
+  repliesTo.get(m.reply_to_message_id).push(m);
+}
+const plain = (m) => (m && !m.file_name && !m.media_type && !m.photo ? textOf(m.text).trim() : "");
+function contextOf(m) {
+  const parts = [];
+  const add = (t) => { t = t.replace(/\s+/g, " ").trim(); if (t && t.length <= 200 && !parts.includes(t)) parts.push(t); };
+  if (m.reply_to_message_id && byId.has(m.reply_to_message_id)) add(plain(msgs[byId.get(m.reply_to_message_id)]));
+  for (const r of repliesTo.get(m.id) || []) add(plain(r));
+  const i = byId.get(m.id);
+  const t0 = Number(m.date_unixtime) || 0;
+  for (const j of [i - 1, i + 1, i - 2, i + 2, i - 3, i + 3]) {
+    const o = msgs[j];
+    if (!o || o.from_id !== m.from_id || Math.abs((Number(o.date_unixtime) || 0) - t0) > 300) continue;
+    add(plain(o));
+  }
+  return parts.slice(0, 3).join(" / ");
+}
 
 const out = ["-- ورود جزوه‌های گروه از خروجی تلگرام دسکتاپ", `-- گروه: ${chatId}`];
 const review = [HEAD.map(csvCell).join(",")];
@@ -99,11 +126,14 @@ for (const m of data.messages || []) {
   n += 1;
   // فهرست بررسی دستی: اسم عددی/نامفهوم یا بدون کپشن
   const reasons = [];
-  if (weakFileName(doc.file_name)) reasons.push("اسم نامفهوم");
+  // پیش‌فرض: فقط اسم عددی/نامفهوم که کپشن معنی‌دار هم نداره (بی‌کپشن با اسم واضح با همون اسم پیدا می‌شه)؛ --review-all همه‌ی بی‌کپشن‌ها
+  const weakName = weakFileName(doc.file_name);
+  const weakCaption = !caption || caption === doc.file_name || weakFileName(caption);
+  if (weakName) reasons.push("اسم نامفهوم");
   if (!caption) reasons.push("بدون کپشن");
-  if (reasons.length) {
+  if (!lab && ((weakName && weakCaption) || (REVIEW_ALL && !caption))) {
     weak += 1;
-    review.push([id, link(id), m.date || "", doc.file_name, caption, reasons.join(" و "), course, professor].map(csvCell).join(","));
+    review.push([id, link(id), m.date || "", doc.file_name, caption, reasons.join(" و "), contextOf(m), course, professor].map(csvCell).join(","));
   }
 }
 process.stdout.write(out.join("\n") + "\n");
