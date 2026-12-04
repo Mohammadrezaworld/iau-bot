@@ -57,7 +57,7 @@ const KIND_WORDS = new Set(["کتاب", "کتابش", "کتابای", "تمری�
   "پایان", "پایانترم", "میان", "میانترم", "ترم", "امتحان", "امتحانات", "امتحانش", "منبع", "منابع"]);
 // کلمه‌های گپ («کی امتحان داریم؟») که با اضافه‌شدن «امتحان/کتاب» به ماشه، نباید کلمه‌ی جستجو بشن
 const CHAT_WORDS = new Set(["داریم", "داشتیم", "دارین", "کیه", "چیه", "کجا", "کجاس", "چطور", "چطوری", "چند", "چندمه", "چنده", "کدوم", "کی", "شروع", "میشه", "بود", "بودن", "هستن", "خوبه", "سخته", "اسونه"]);
-function wantsFileWords(words) {
+export function wantsFileWords(words) {
   const has = (w) => words.includes(w);
   return words.some((w) => isJozveWord(w) || w.startsWith("کتاب") || w.startsWith("تمرین") || w.startsWith("امتحان") || w === "پایانترم" || w === "میانترم" || w === "حلالمسائل")
     || (has("نمونه") && words.some((w) => w.startsWith("سوال")))
@@ -548,6 +548,29 @@ export async function answerJozveRequest(env, msg, terms) {
   // جواب جزوه بعد از ۳۰ دقیقه پاک می‌شه تا گروه شلوغ نمونه (کران دقیقه‌ای)
   if (sent && sent.message_id) await tempMark(env, msg.chat.id, sent.message_id, JOZVE_ANSWER_TTL);
   return true;
+}
+
+// جستجوی تایپی در پیوی: همون موتور گروه، بدون نیاز به «کسی داره؟». خروجی ردیف‌های دکمه‌ی لینک یا null
+export function dmSearchTerms(text) {
+  const raw = String(text || "").trim();
+  if (!raw || raw.startsWith("/")) return [];
+  const words = normFa(raw).split(" ").filter(Boolean);
+  if (!words.length || words.length > MAX_WORDS) return [];
+  return tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w)).slice(0, MAX_TERMS);
+}
+export const looksLikeFileAsk = (text) => wantsFileWords(normFa(String(text || "")).split(" ").filter(Boolean));
+export async function dmSearchRows(env, text) {
+  const terms = dmSearchTerms(text);
+  if (!terms.length) return null;
+  const kind = requestKind(text);
+  const found = await searchFiles(env, terms, kind);
+  if (!found.length) return null;
+  if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return null;
+  const rows = found
+    .map((r, i) => ({ r, i, url: fileLink(env, r) }))
+    .filter((x) => x.url)
+    .map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
+  return rows.length ? rows : null;
 }
 
 // ثبت فایل‌های کانال جزوه در همین ایندکس (از handleJozvePost و /jozve_reindex)
