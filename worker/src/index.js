@@ -2,7 +2,7 @@
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
 import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
-import { groupDocOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
+import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
 import { processReminders, handleReminderCallback } from "./reminders.js";
 import { handleCallback } from "./wizard.js";
@@ -200,7 +200,7 @@ async function handleGroupMessage(env, msg) {
   }
   if (cmd === "/jozve" && msg.from) return handleJozveCommand(env, msg);
   // فایل جزوه‌ی گروه: فقط ثبت در ایندکس (پیامی فرستاده نمی‌شه)
-  if (groupDocOf(msg)) {
+  if (groupMediaOf(msg)) {
     await indexGroupMessage(env, msg);
     return;
   }
@@ -364,7 +364,7 @@ async function handleTelegramWebhook(request, env) {
   // ساعت سکوت گروه حفظ می‌شود؛ پس از guard، callbackها پیش از صف جواب داده می‌شوند.
   if (update && (await groupSilenced(env, update))) {
     // ساعت سکوت: فایل جزوه‌ی گروه فقط ثبت می‌شه (بدون هیچ پیامی)
-    if (update.message && groupDocOf(update.message)) {
+    if (update.message && groupMediaOf(update.message)) {
       await indexGroupMessage(env, update.message).catch((err) => console.error("group_file_index", err && err.message ? err.message : "unknown"));
     }
     return new Response("ok", { status: 200 });

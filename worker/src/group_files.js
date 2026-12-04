@@ -52,6 +52,18 @@ function stem(w) {
 }
 
 const isJozveWord = (w) => w.startsWith("جزو");
+// کلمه‌هایی که فقط نوع فایل خواسته‌شده رو می‌گن، نه اسم درس
+const KIND_WORDS = new Set(["کتاب", "کتابش", "کتابای", "تمرین", "تمرینات", "تمرینا", "تمرینای", "تمرینش", "حل", "المسائل", "حلالمسائل",
+  "پایان", "پایانترم", "میان", "میانترم", "ترم", "امتحان", "امتحانات", "امتحانش", "منبع", "منابع"]);
+// کلمه‌های گپ («کی امتحان داریم؟») که با اضافه‌شدن «امتحان/کتاب» به ماشه، نباید کلمه‌ی جستجو بشن
+const CHAT_WORDS = new Set(["داریم", "داشتیم", "دارین", "کیه", "چیه", "کجا", "کجاس", "چطور", "چطوری", "چند", "چندمه", "چنده", "کدوم", "کی", "شروع", "میشه", "بود", "بودن", "هستن", "خوبه", "سخته", "اسونه"]);
+function wantsFileWords(words) {
+  const has = (w) => words.includes(w);
+  return words.some((w) => isJozveWord(w) || w.startsWith("کتاب") || w.startsWith("تمرین") || w.startsWith("امتحان") || w === "پایانترم" || w === "میانترم" || w === "حلالمسائل")
+    || (has("نمونه") && words.some((w) => w.startsWith("سوال")))
+    || ((has("پایان") || has("میان")) && has("ترم"))
+    || (has("حل") && has("المسائل"));
+}
 
 // جدول مخفف و هم‌معنی درس‌ها: هم روی پرسش و هم روی اسم/کپشن فایل اجرا می‌شه،
 // پس «جزوه OS» به فایل «سیستم عامل» می‌رسه. ورودی‌ها روی متن یکسان‌شده (normFa) هستن؛ ترتیب مهمه.
@@ -150,12 +162,16 @@ export function parseJozveRequest(text) {
   if (!raw || raw.startsWith("/")) return null;
   const words = normFa(raw).split(" ").filter(Boolean);
   if (!words.length || words.length > MAX_WORDS) return null;
-  // «جزوه…» یا «نمونه سوال»
-  const wantsFile = words.some(isJozveWord) || (words.includes("نمونه") && words.some((w) => w.startsWith("سوال")));
-  if (!wantsFile) return null;
-  const asks = /[؟?]/.test(raw) || words.some((w) => REQUEST_WORDS.has(w));
+  // «جزوه…»، «نمونه سوال»، «پایان‌ترم/میان‌ترم/امتحان…»، «کتاب…»، «تمرین…»، «حل المسائل»
+  if (!wantsFileWords(words)) return null;
+  const askWord = words.some((w) => REQUEST_WORDS.has(w));
+  const asks = /[؟?]/.test(raw) || askWord;
   if (!asks) return null;
-  return tokensOf(raw).slice(0, MAX_TERMS);
+  // «کتاب/تمرین/امتحان» توی گپ زیاد میاد («کی امتحان داریم؟»): اینا فقط با کلمه‌ی درخواست («داره»، «میخوام») پرسش حساب می‌شن
+  const classic = words.some(isJozveWord) || (words.includes("نمونه") && words.some((w) => w.startsWith("سوال")));
+  if (!classic && !askWord) return null;
+  // کلمه‌های نوع («کتاب»، «تمرین»، «پایان ترم») جستجو نمی‌شن؛ فقط رتبه رو عوض می‌کنن (requestKind)
+  return tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w)).slice(0, MAX_TERMS);
 }
 
 // فایل قابل ثبت پیام گروه (PDF، Word، PowerPoint، Excel، ZIP/RAR)
@@ -167,6 +183,23 @@ export function groupDocOf(msg) {
   if (!FILE_EXT.has(ext) && !FILE_MIME.test(String(d.mime_type || ""))) return null;
   return { file_name: name, file_key: String(d.file_unique_id || "") };
 }
+
+// عکس گروه: فقط وقتی جواب یه درخواست («پایان ترم ریاضی کسی داره؟») باشه یا کپشنش نوع فایل رو بگه
+// (عکس معمولی و میم ثبت نمی‌شه). اسم فایل نداره؛ اسم دکمه از کپشن یا متن همون درخواست میاد.
+const PHOTO_CAPTION_KIND = /جزو|نمونه سوال|پایان ?ترم|میان ?ترم|امتحان|تمرین|حل ?المسائل/;
+function photoOf(msg) {
+  const p = msg && Array.isArray(msg.photo) && msg.photo.length ? msg.photo[msg.photo.length - 1] : null;
+  return p ? { file_name: "", file_key: String(p.file_unique_id || "") } : null;
+}
+export function groupPhotoOf(msg) {
+  const p = photoOf(msg);
+  if (!p) return null;
+  const r = msg.reply_to_message;
+  const repliesToRequest = r && !r.photo && parseJozveRequest(r.text || r.caption || "");
+  const kindCaption = PHOTO_CAPTION_KIND.test(normFa(msg.caption || "")) && !weakFileName(captionHead(msg.caption));
+  return repliesToRequest || kindCaption ? p : null;
+}
+export const groupMediaOf = (msg) => groupDocOf(msg) || groupPhotoOf(msg);
 
 // کلمه‌های جستجوی یک فایل: نام فایل (بی‌پسوند) + کپشن + درس و استاد (اگه دستی مشخص شده)
 // کپشن: فقط دو خط اول غیرخالی، و فقط خط‌های کوتاه (عنوان). خط بلند = توضیح/معرفی کتاب، جستجو رو شلوغ می‌کنه
@@ -230,7 +263,7 @@ export function isBulletin(fileName, caption) {
 
 // پیام گروه با فایل → ثبت (در ساعت سکوت هم، چون فقط نوشتن در DB است و پیامی فرستاده نمی‌شه)
 export async function indexGroupMessage(env, msg) {
-  const doc = groupDocOf(msg);
+  const doc = groupMediaOf(msg);
   if (!doc || isBulletin(doc.file_name, msg.caption)) return false;
   const ok = await indexFile(env, {
     source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
@@ -310,7 +343,7 @@ export const TAG_ACK_TTL = 600;
 // /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
 export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const r = msg.reply_to_message;
-  const doc = r && groupDocOf(r);
+  const doc = r && (groupDocOf(r) || photoOf(r));
   const allowed = isAdminUser || (r && r.from && msg.from && r.from.id === msg.from.id);
   const toks = tokensOf(arg || "");
   if (!doc || !allowed || !toks.length) {
@@ -345,7 +378,17 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
 // نوع درخواست از متن پرسش: «نمونه سوال/امتحان/پایانترم» = exam، وگرنه jozve
 export function requestKind(text) {
   const t = normFa(text);
-  return /نمونه سوال|سوالات|سوالای|امتحان|پایان ?ترم|میان ?ترم|final|midterm/.test(t) ? "exam" : "jozve";
+  if (/نمونه سوال|سوالات|سوالای|امتحان|پایان ?ترم|میان ?ترم|final|midterm/.test(t)) return "exam";
+  if (/(^| )جزو/.test(t)) return "jozve";
+  if (/(^| )تمرین|حل ?المسائل/.test(t)) return "exercise";
+  if (/(^| )(کتاب|منبع|منابع)/.test(t)) return "book";
+  return "jozve";
+}
+// فایل از همون نوعی هست که خواسته شده؟ (برای خط «… پیدا نشد» بالای دکمه‌ها)
+export function matchesKind(r, kind) {
+  const k = fileKinds(r);
+  if (kind === "exercise") return k.has("exercise") || k.has("answer");
+  return k.has(kind);
 }
 
 // نوع فایل از اسم و کپشن (برای رتبه‌بندی، نه فیلتر): جزوه، نمونه‌سوال، آزمایشگاه، کتاب، پاسخنامه/آزمونک
@@ -356,6 +399,7 @@ const KIND_RE = {
   book: /کتاب|جلد|هالیدی|halliday|مرجع|\bbook|edition|ویرایش|ترجمه/,
   chart: /چارت|chart|سرفصل|تقویم|شهریه|برنامه درسی|برنامه ازمایشگاه|برنامه امتحان/,
   answer: /پاسخنامه|پاسخ|جواب|ازمونک|solution|quiz|کاربرگ/,
+  exercise: /تمرین|حل ?المسائل|homework|\bhw\b|assignment|سری/,
 };
 export function fileKinds(r) {
   const t = canonFa(`${r.file_name || ""} ${captionHead(r.caption)}`);
@@ -366,11 +410,13 @@ function kindScore(kinds, kind, terms) {
   const asked = (re) => terms.some((t) => re.test(t));
   let s = 0;
   if (kind === "exam") s += kinds.has("exam") ? 6 : kinds.has("jozve") ? 1 : 0;
+  else if (kind === "book") s += (kinds.has("book") ? 10 : kinds.has("jozve") ? 1 : 0) - (kinds.has("exercise") ? 3 : 0); // خود کتاب قبل از حل‌المسائلش
+  else if (kind === "exercise") s += kinds.has("exercise") ? 10 : kinds.has("answer") ? 5 : kinds.has("jozve") ? 1 : 0;
   else s += kinds.has("jozve") ? 4 : kinds.has("exam") ? -2 : 0;
   if (kinds.has("lab") && !asked(/^(ازمایش|گزارش|دستور)/)) s -= 8;
-  if (kinds.has("book") && !asked(/^(کتاب|جلد)/)) s -= 3;
+  if (kinds.has("book") && kind !== "book" && !asked(/^(کتاب|جلد)/)) s -= 3;
   if (kinds.has("chart") && !asked(/^(چارت|chart|سرفصل)/)) s -= 8;
-  if (kinds.has("answer") && !asked(/^(پاسخ|جواب|ازمونک|کاربرگ)/)) s -= 4;
+  if (kinds.has("answer") && kind !== "exercise" && !asked(/^(پاسخ|جواب|ازمونک|کاربرگ)/)) s -= 4;
   return s;
 }
 
@@ -444,8 +490,14 @@ function labelOf(r, i) {
 // پرسش جزوه در گروه: فقط وقتی چیزی پیدا بشه ریپلای می‌کنه
 export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
-  const found = await searchFiles(env, terms, requestKind(msg.text || msg.caption || ""));
+  const kind = requestKind(msg.text || msg.caption || "");
+  const found = await searchFiles(env, terms, kind);
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
+  // نوع خواسته‌شده (کتاب/تمرین/نمونه سوال) نبود ولی فایل همون درس هست: یه خط می‌گه و بقیه رو نشون می‌ده
+  const MISSING = { book: "کتاب", exercise: "تمرین", exam: "نمونه سوال" };
+  const header = MISSING[kind] && !found.some((r) => matchesKind(r, kind))
+    ? `${MISSING[kind]} این درس پیدا نشد؛ این‌ها از همین درسن:`
+    : "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))
     .filter((x) => x.url)
@@ -453,7 +505,7 @@ export async function answerJozveRequest(env, msg, terms) {
   if (!rows.length) return false;
   await tg(env, "sendMessage", {
     chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
-    text: "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:",
+    text: header,
     reply_markup: { inline_keyboard: rows },
   });
   return true;

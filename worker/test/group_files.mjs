@@ -337,6 +337,49 @@ ok("parity question still answered", replies().some((x) => /هفته/.test(x.tex
   ].every(([x, y]) => eq(G.tokensOf(x), G.tokensOf(y))));
   ok("آز سخت افزار is the hardware lab", eq(G.parseJozveRequest("جزوه آز سخت افزار کسی داره؟"), ["ازمایشگاه", "سخت", "افزار"]));
   ok("riazi1 / fizik2 file names map to the Persian course", eq(G.tokensOf("riazi1 fizik2"), ["ریاضی", "1", "فیزیک", "2"]));
+
+  // کتاب و تمرین: درخواست خودشون، کلمه‌ی نوع جستجو نمی‌شه، همون نوع اول میاد
+  await add("کتاب مدار الکتریکی نیلسون.pdf");
+  await add("جزوه مدار الکتریکی.pdf");
+  await add("madar Electeriki.pdf", "تمرین مدار الکتریکی استاد مسعودی نیا");
+  ok("کتاب/تمرین/پایان ترم are requests; kind words are not search terms",
+    eq(G.parseJozveRequest("کتاب مدار الکتریکی کسی داره؟"), ["مدار", "الکتریکی"]) && G.requestKind("کتاب مدار الکتریکی کسی داره؟") === "book"
+    && eq(G.parseJozveRequest("تمرینای مدار الکتریکی رو کسی داره؟"), ["مدار", "الکتریکی"]) && G.requestKind("تمرین مدار کسی داره؟") === "exercise"
+    && eq(G.parseJozveRequest("کسی پایان ترم ریاضی ۱ رو داره؟"), ["ریاضی", "1"]) && G.requestKind("کسی پایان ترم ریاضی ۱ رو داره؟") === "exam"
+    && G.requestKind("جزوه و کتاب مدار کسی داره؟") === "jozve");
+  ok("chat about exams/books is not a search", G.parseJozveRequest("کی امتحان داریم؟") === null && G.parseJozveRequest("کتاب خوندی؟ خوب بود") === null && G.parseJozveRequest("امتحان ریاضی چطور بود؟") === null);
+  await add("حل المسائل مدار الکتریکی نیلسون.pdf");
+  ok("کتاب request puts the book first", (await names("کتاب مدار الکتریکی کسی داره؟"))[0] === "کتاب مدار الکتریکی نیلسون.pdf");
+  const ex = await G.searchFiles(e2, G.parseJozveRequest("تمرین مدار الکتریکی کسی داره؟"), "exercise");
+  ok("تمرین request puts exercise files first (the tagged Finglish file is among them)", G.matchesKind(ex[0], "exercise") && G.matchesKind(ex[1], "exercise") && ex.slice(0, 2).some((r) => r.file_name === "madar Electeriki.pdf"));
+  ok("جزوه request still puts notes first", (await names("جزوه مدار الکتریکی کسی داره؟"))[0] === "جزوه مدار الکتریکی.pdf");
+  const dsBook = await G.searchFiles(e2, G.parseJozveRequest("کتاب ساختمان داده کسی داره؟"), "book");
+  ok("no book for the course: notes still shown, and they don't count as a book", dsBook.length > 0 && !dsBook.some((r) => G.matchesKind(r, "book")));
+}
+
+// ۱۴. کتاب پیدا نشد: یه خط می‌گه و فایل‌های همون درس رو نشون می‌ده
+await docAs(700, 7000, "جزوه ساختمان داده.pdf", "", "ds7000");
+sent.length = 0; await text(701, "کتاب ساختمان داده کسی داره؟", 7001);
+ok("missing kind: one line says so, buttons still come", replies().length === 1 && /^کتاب این درس پیدا نشد/.test(replies()[0].text) && replies()[0].reply_markup.inline_keyboard.length >= 1);
+
+// ۱۵. عکس نمونه سوال: فقط عکسی که جواب یه درخواسته (یا کپشنش نوع فایل رو می‌گه) ثبت می‌شه
+{
+  const photo = (uid, id, extra = {}) => hook({ message: { message_id: id, date: 1500, chat: GROUP, from: { id: uid }, photo: [{ file_unique_id: `s${id}` }, { file_unique_id: `p${id}` }], ...extra } });
+  const req = { message_id: 7100, date: 1490, chat: GROUP, from: { id: 702 }, text: "کسی پایان ترم شیمی استاد کریمی رو داره؟" };
+  await photo(703, 7101, { reply_to_message: req });
+  await photo(703, 7102, { reply_to_message: req, media_group_id: "al1" });
+  await photo(704, 7103);
+  await photo(704, 7104, { reply_to_message: { message_id: 7090, date: 1, chat: GROUP, from: { id: 705 }, text: "ببینید چه باحاله" } });
+  await photo(704, 7105, { caption: "نمونه سوال میان ترم ریاضی ۲ حسینی" });
+  ok("photo replying to a request is indexed with the request's words", tokensFor(7101).includes("شیمی") && tokensFor(7101).includes("کریمی") && /شیمی/.test(capOf(7101) || ""));
+  ok("plain photo or photo replying to chat is not indexed", capOf(7103) === undefined && capOf(7104) === undefined);
+  ok("photo whose caption says نمونه سوال is indexed", tokensFor(7105).includes("ریاضی"));
+  sent.length = 0; await text(706, "نمونه سوال شیمی کریمی کسی داره؟", 7106);
+  const kb = replies()[0] && replies()[0].reply_markup.inline_keyboard;
+  ok("exam request finds the photo; album photos give one button", !!kb && kb.length === 1 && /7101|7102/.test(kb[0][0].url) && /^این‌ها پیدا شد/.test(replies()[0].text));
+  sent.length = 0;
+  await hook({ message: { message_id: 7107, date: 1600, chat: GROUP, from: { id: 5 }, text: "/tag پایان ترم فیزیک ۱ نوری", reply_to_message: { message_id: 7103, date: 1500, chat: GROUP, from: { id: 704 }, photo: [{ file_unique_id: "p7103" }] } } });
+  ok("/tag works on a photo too", tokensFor(7103).includes("نوری"));
 }
 
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);
