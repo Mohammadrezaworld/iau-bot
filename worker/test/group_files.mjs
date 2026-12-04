@@ -268,6 +268,33 @@ await hook({ message: { message_id: 5013, date: 1300, chat: GROUP, from: { id: 5
   ok("/tag label is the button text even when the file name is readable Finglish", btns.includes("تمرین مدار الکتریکی مسعودی نیا") && !btns.includes("madar Electeriki"));
 }
 
+// تگ اشتباه: /tag دوباره جای قبلی رو می‌گیره؛ /untag فایل رو از جزوه‌ها درمیاره
+{
+  const f5009 = { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } };
+  const f4801 = { message_id: 4801, date: 900, from: { id: 407 }, caption: "مدار", document: { file_name: "madar Electeriki.pdf", mime_type: "application/pdf", file_unique_id: "kp7" } };
+  sent.length = 0;
+  await hook({ message: { message_id: 5020, date: 1500, chat: GROUP, from: { id: 5 }, text: "/tag فیزیک ۱ کریمی", reply_to_message: f5009 } });
+  ok("re-tag replaces the old tag words and label", tokensFor(5009).includes("کریمی") && !tokensFor(5009).includes("حسن") && !tokensFor(5009).includes("ریاضی") && capOf(5009) === "فیزیک ۱ کریمی");
+  await hook({ message: { message_id: 5021, date: 1500, chat: GROUP, from: { id: 5 }, text: "/tag تمرین مدار مسعودی نیا", reply_to_message: f4801 } });
+  ok("re-tag keeps the file-name and original-caption words, drops the old tag's", tokensFor(4801).includes("madar") && tokensFor(4801).includes("مدار") && tokensFor(4801).includes("مسعودی") && !tokensFor(4801).includes("الکتریکی"));
+  sent.length = 0;
+  await hook({ message: { message_id: 5022, date: 1500, chat: GROUP, from: { id: 499 }, text: "/untag", reply_to_message: f5009 } });
+  ok("/untag by someone else (not admin) is ignored", capOf(5009) === "فیزیک ۱ کریمی" && replies().length === 0);
+  raw.prepare("DELETE FROM user_cooldowns WHERE user_id = 405").run(); // کول‌داون ۳۰ ثانیه‌ای /tag قبلی همین کاربر
+  await hook({ message: { message_id: 5023, date: 1500, chat: GROUP, from: { id: 405 }, text: "/untag", reply_to_message: f5009 } });
+  ok("/untag by the file's sender removes the file and its words", capOf(5009) === undefined && tokensFor(5009).length === 0 && replies().some((r) => /حذف شد/.test(r.text)));
+  const left = raw.prepare("SELECT COUNT(*) AS n FROM group_file_tokens t LEFT JOIN group_files f ON f.id = t.file_id WHERE f.id IS NULL").get().n;
+  ok("/untag leaves no orphan tokens", left === 0);
+  ok("/untag message is deleted and its ack auto-deletes", sent.some((x) => x.m === "deleteMessage" && x.message_id === 5023)
+    && raw.prepare("SELECT COUNT(*) AS n FROM metro_messages").get().n > 0);
+  sent.length = 0;
+  await hook({ message: { message_id: 5024, date: 1500, chat: GROUP, from: { id: 5 }, text: "/untag", reply_to_message: f5009 } });
+  ok("/untag on a file that's not indexed says so", replies().some((r) => /ثبت نشده/.test(r.text)));
+  sent.length = 0;
+  await hook({ message: { message_id: 5025, date: 1600, chat: GROUP, from: { id: 408 }, text: "جزوه حسن زاده کسی داره؟" } });
+  ok("search no longer finds the removed file", !JSON.stringify(replies()).includes("5009"));
+}
+
 // روشن/خاموش ربات جزوه (فقط مالک)
 const PRIV = (uid) => ({ id: uid, type: "private" });
 const cbq = (uid, data) => hook({ callback_query: { id: "c" + data + uid, from: { id: uid }, data, message: { message_id: 9100, chat: PRIV(uid) } } });
