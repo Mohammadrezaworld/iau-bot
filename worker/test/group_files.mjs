@@ -253,6 +253,32 @@ ok("/tag by someone else (not admin) is ignored", !tokensFor(5009).includes("ت�
 await hook({ message: { message_id: 5012, date: 1200, chat: GROUP, from: { id: 5 }, text: "/tag فیزیک ۲ استاد نوری", reply_to_message: { message_id: 4800, date: 900, from: { id: 406 }, document: { file_name: "old.pdf", mime_type: "application/pdf", file_unique_id: "kp6" } } } });
 ok("/tag by admin on an unindexed file indexes and labels it", tokensFor(4800).includes("نوری"));
 
+// روشن/خاموش ربات جزوه (فقط مالک)
+const PRIV = (uid) => ({ id: uid, type: "private" });
+const cbq = (uid, data) => hook({ callback_query: { id: "c" + data + uid, from: { id: uid }, data, message: { message_id: 9100, chat: PRIV(uid) } } });
+const jozveSetting = () => raw.prepare("SELECT value FROM settings WHERE key = 'jozve_group_on'").get()?.value;
+sent.length = 0;
+await hook({ message: { message_id: 9001, date: 2000, chat: PRIV(5), from: { id: 5 }, text: "/jozve_bot" } });
+ok("/jozve_bot shows owner a panel with a toggle button", sent.some((x) => x.m === "sendMessage" && /روشن/.test(x.text || "") && JSON.stringify(x.reply_markup || {}).includes("jt:0")));
+await cbq(5, "jt:0");
+ok("owner button turns it off", jozveSetting() === "0" && sent.some((x) => x.m === "editMessageText" && /خاموش/.test(x.text || "")));
+sent.length = 0;
+await textAt(501, "جزوه مدار منطقی کسی داره؟", 9002, 2100);
+ok("off: no reply to a jozve request", replies().length === 0);
+await docAs(502, 9003, "CamScanner 05-05-2025.pdf", "", "kt1");
+ok("off: new group files are still indexed silently", capOf(9003) !== undefined);
+await textAt(502, "جزوه ریاضی ۲", 9004, 1010);
+ok("off: next text does not label the file", !tokensFor(9003).includes("ریاضی"));
+const admRow = raw.prepare("SELECT user_id FROM admins LIMIT 1").get();
+if (admRow && String(admRow.user_id) !== "5") {
+  await cbq(Number(admRow.user_id), "jt:1");
+  ok("non-owner admin cannot toggle", jozveSetting() === "0");
+}
+await cbq(5, "jt:1");
+sent.length = 0;
+await textAt(503, "جزوه مدار منطقی کسی داره؟", 9005, 2200);
+ok("on again: replies to the request", jozveSetting() === "1" && replies().length === 1);
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));

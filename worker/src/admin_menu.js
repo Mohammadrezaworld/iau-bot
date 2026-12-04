@@ -23,6 +23,7 @@ export const ADMIN_MENU = [
   { label: "پشتیبان", cmd: "/backup" },
   { label: "ادمین‌ها", cmd: "/admins", owner: true },
   { label: "راهنما", cmd: "/help" },
+  { label: "ربات جزوه گروه", cmd: "/jozve_bot", owner: true }, // آخر لیست تا اندیس بقیه عوض نشه
 ];
 
 // دکمه‌های مخصوص مالک برای ادمین‌های دیگه نشون داده نمی‌شن

@@ -381,3 +381,34 @@ export async function reindexChannel(env) {
   }
   return n;
 }
+
+// ---- روشن/خاموش جواب‌دادن ربات به درخواست جزوه در گروه (فقط مالک) ----
+// خاموش: نه جواب «کسی داره؟»، نه /tag، نه برچسب از پیام بعدی. ثبت بی‌صدای فایل‌ها ادامه داره تا موقع روشن‌شدن ایندکس کامل باشه.
+export async function jozveBotOn(env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'jozve_group_on'").first();
+  return !row || String(row.value) !== "0";
+}
+async function setJozveBot(env, on) {
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('jozve_group_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(on ? "1" : "0").run();
+}
+function jozveBotPanel(on) {
+  return {
+    text: on ? "📚 ربات جزوه‌ی گروه: روشن ✅\nبه «جزوه‌ی … کسی داره؟» جواب می‌ده." : "📚 ربات جزوه‌ی گروه: خاموش ⛔️\nجواب نمی‌ده؛ فایل‌های تازه بی‌صدا ثبت می‌شن.",
+    reply_markup: { inline_keyboard: [[{ text: on ? "خاموش کن" : "روشن کن", callback_data: on ? "jt:0" : "jt:1" }]] },
+  };
+}
+// /jozve_bot [on|off] — فقط مالک
+export async function jozveBotCommand(env, chatId, isOwnerUser, arg) {
+  if (!isOwnerUser) return;
+  const a = String(arg || "").trim().toLowerCase();
+  if (a === "on" || a === "off") await setJozveBot(env, a === "on");
+  return tg(env, "sendMessage", { chat_id: chatId, ...jozveBotPanel(await jozveBotOn(env)) });
+}
+export async function handleJozveBotCallback(env, cq, isOwnerUser) {
+  if (!isOwnerUser) return tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "فقط مالک" });
+  const on = cq.data === "jt:1";
+  await setJozveBot(env, on);
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: on ? "روشن شد" : "خاموش شد" });
+  return tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, ...jozveBotPanel(on) });
+}
