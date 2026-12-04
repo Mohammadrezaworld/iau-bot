@@ -122,6 +122,11 @@ async function rememberMsg(env, chatId, msgId, ttl = RESULT_TTL) {
   ).bind(chatId, msgId, nowS() + ttl).run();
 }
 
+// پیام خوش‌آمد پیوی هیچ‌وقت خودکار پاک نمی‌شه (فقط با «بستن» یا /start بعدی)
+async function forgetMsg(env, chatId, msgId) {
+  await env.DB.prepare("DELETE FROM metro_messages WHERE chat_id = ? AND message_id = ?").bind(chatId, msgId).run();
+}
+
 async function callbackNotice(env, chatId, text) {
   const sent = await tg(env, "sendMessage", { chat_id: chatId, text });
   await rememberMsg(env, chatId, sent.message_id).catch(() => {});
@@ -828,7 +833,8 @@ export async function openDmMenu(env, uid, text = DM_MENU_PROMPT, host = false) 
   const now = nowS();
   // با /start: پیام خوش‌آمد میزبان دکمه‌هاست و پنل هنوز نیست
   await saveDmMenu(env, uid, host ? { hostMsg: sent.message_id, msg: null, created: now } : { msg: sent.message_id, created: now });
-  await rememberMsg(env, uid, sent.message_id, DM_TTL);
+  // خوش‌آمد (host) می‌مونه؛ فقط منوی بدون خوش‌آمد بعد از ۳۰ دقیقه بی‌کاری پاک می‌شه
+  if (!host) await rememberMsg(env, uid, sent.message_id, DM_TTL);
 }
 
 // کلیک روی منوی پیوی: فقط صاحب منو و فقط اگه هنوز عضو گروه باشه
@@ -869,11 +875,19 @@ export async function handleDmCallback(env, cq) {
   // پیام خوش‌آمد (hostMsg) دکمه‌هاش همیشه سر جاشه؛ نتیجه‌ی کلیک‌ها توی یک «پنل» زیرش (msg) میاد
   const fromHost = !!(state && state.hostMsg && state.hostMsg === msgId);
   const fromPanel = !!(state && state.msg && state.msg === msgId);
-  if (!state || (!fromHost && !fromPanel) || nowS() > state.created + DM_MAX_LIFE) {
+  // خوش‌آمد منقضی نمی‌شه؛ فقط پنل/منوی بی‌خوش‌آمد بعد از ۳۰ دقیقه بی‌کاری کهنه حساب می‌شه
+  if (!state || (!fromHost && !fromPanel) || (!fromHost && nowS() > state.created + DM_MAX_LIFE)) {
     // منوی قدیمی یا خوابیده: همون پیام به منوی اصلی تازه تبدیل می‌شه (بدون پیام «منقضی»)
     if (!(await dmIsMember(env, uid))) {
       await tryDeleteMessage(env, chatId, msgId);
       await sendGate(env, chatId, DM_NOT_MEMBER);
+      return;
+    }
+    if (state && state.hostMsg && state.hostMsg !== msgId) {
+      // خوش‌آمد هنوز سر جاشه: پیام کهنه پاک می‌شه و خوش‌آمد دست نمی‌خوره
+      await tryDeleteMessage(env, chatId, msgId);
+      if (state.msg && state.msg !== msgId) await tryDeleteMessage(env, chatId, state.msg);
+      await saveDmMenu(env, uid, { hostMsg: state.hostMsg, msg: null, created: nowS() });
       return;
     }
     if (state && state.msg && state.msg !== msgId) await tryDeleteMessage(env, chatId, state.msg);
@@ -901,7 +915,7 @@ export async function handleDmCallback(env, cq) {
   const touch = async (next) => {
     await saveDmMenu(env, uid, { ...next, created: nowS() });
     if (next.msg) await rememberMsg(env, chatId, next.msg, DM_TTL);
-    if (next.hostMsg) await rememberMsg(env, chatId, next.hostMsg, DM_TTL);
+    if (next.hostMsg) await forgetMsg(env, chatId, next.hostMsg);
   };
   if (data === "d:x") {
     if (fromPanel && state.hostMsg) {
