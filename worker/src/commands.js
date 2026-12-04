@@ -66,6 +66,7 @@ export async function handleDmUser(env, msg) {
     return openDmMenu(env, uid, DM_WELCOME, true);
   }
   if (cmd === "/jozve" || cmd === "/menu") return openDmMenu(env, uid);
+  if (cmd === "/help") return openDmMenu(env, uid, DM_HELP);
   if (cmd === "/metro") {
     if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
     return handleMetroCommand(env, msg);
@@ -75,8 +76,17 @@ export async function handleDmUser(env, msg) {
     if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
     return runPublic(env, chatId, cmd);
   }
+  // متن عادی (نه دستور) بی‌جواب نمی‌مونه: منو دوباره باز می‌شه. دستورهای ناشناخته/ادمینی بی‌صدا می‌مونن.
+  if (msg.text && !msg.text.trim().startsWith("/")) return openDmMenu(env, uid, DM_UNKNOWN);
   return true;
 }
+
+const DM_HELP = [
+  "راهنما 📌",
+  "همه‌چی با دکمه‌های زیره: جزوه و نمونه‌سوال (دسته، درس، استاد)، تقویم ترم، مترو، شماره‌ها، لینک‌ها و رویدادها.",
+  "هر وقت منو گم شد، /menu بزن.",
+].join("\n");
+const DM_UNKNOWN = "از دکمه‌های زیر انتخاب کن 👇";
 
 export function parseCmd(text) {
   const t = (text || "").trim();

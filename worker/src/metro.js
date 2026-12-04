@@ -85,8 +85,8 @@ function grid(buttons, tail = []) {
   return { inline_keyboard: [...rows, ...(tail.length ? [tail] : [])] };
 }
 
-const originText = (v) => `مترو · ${KIND_LABEL[v.data.kind]}\nمبدأ را انتخاب کنید:`;
-const destText = (v, i) => `مترو · ${KIND_LABEL[v.data.kind]}\nمبدأ: ${v.data.stations[i]}\nمقصد را انتخاب کنید:`;
+const originText = (v) => `مترو · ${KIND_LABEL[v.data.kind]}\nمبدأ رو انتخاب کن:`;
+const destText = (v, i) => `مترو · ${KIND_LABEL[v.data.kind]}\nمبدأ: ${v.data.stations[i]}\nمقصد رو انتخاب کن:`;
 
 function originMarkup(uid, v) {
   const st = v.data.stations;
@@ -116,15 +116,15 @@ function resultText(v, i, j, t, nowMin, iso) {
   const st = v.data.stations;
   const lines = [`مترو: از ${st[i]} به ${st[j]}`, `${faDate(iso)} · ${KIND_LABEL[v.data.kind]}`, ""];
   if (t.total === 0) {
-    lines.push("برای این مسیر در این جدول سرویسی ثبت نشده است.");
+    lines.push("برای این مسیر سرویسی ثبت نشده.");
   } else if (t.upcoming.length === 0) {
-    lines.push("سرویس امروز برای این مسیر تمام شده است.");
+    lines.push("سرویس امروز برای این مسیر تموم شده.");
   } else {
     for (const tr of t.upcoming) {
       lines.push(`• سرویس ${fa2(tr.s)}: حرکت ${fa2(minToHM(tr.dep))} ـ رسیدن به مقصد ${fa2(minToHM(tr.arr))}`);
     }
   }
-  lines.push("", "زمان‌ها طبق جدول رسمی است و ممکن است ±۱ دقیقه اختلاف داشته باشد.");
+  lines.push("", "زمان‌ها طبق جدول رسمیه و ممکنه ±۱ دقیقه فرق داشته باشه.");
   lines.push(`این پیام ${fa2(RESULT_TTL / 60)} دقیقه دیگر پاک می‌شود.`);
   return lines.join("\n");
 }
@@ -137,7 +137,12 @@ export async function handleMetroCommand(env, msg) {
     const now = nowS();
     const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM metro_usage WHERE user_id = ? AND at_utc > ?")
       .bind(uid, now - RATE_WINDOW).first();
-    if (r.n >= RATE_MAX) return tryDeleteMessage(env, chatId, msg.message_id); // بی‌صدا
+    if (r.n >= RATE_MAX) {
+      // گروه: بی‌صدا پاک می‌شه؛ پیوی: یه پیام کوتاه موقت که کاربر بدونه چرا جواب نیومد
+      if (msg.chat && msg.chat.type === "private") await sendTemp(env, chatId, "چند بار پشت هم مترو رو باز کردی؛ چند دقیقه دیگه دوباره امتحان کن.");
+      else await tryDeleteMessage(env, chatId, msg.message_id);
+      return;
+    }
     await env.DB.prepare("INSERT INTO metro_usage (user_id, at_utc) VALUES (?, ?)").bind(uid, now).run();
     await env.DB.prepare("DELETE FROM metro_usage WHERE at_utc < ?").bind(now - 3600).run();
   }
@@ -146,8 +151,8 @@ export async function handleMetroCommand(env, msg) {
   const v = await activeVersion(env, t.kind);
   if (!v) {
     await sendTemp(env, chatId, t.kind === "friday"
-      ? "جدول جمعه و تعطیلات رسمی هنوز ثبت نشده است."
-      : "جدول مترو هنوز ثبت نشده است.");
+      ? "جدول جمعه و تعطیلات رسمی هنوز ثبت نشده."
+      : "جدول مترو هنوز ثبت نشده.");
   } else {
     await sendTemp(env, chatId, originText(v), originMarkup(uid, v));
   }
@@ -170,7 +175,7 @@ export async function handleMetroCallback(env, cq) {
   }
 
   const v = await versionById(env, Number(vidStr));
-  if (!v) return ack(env, cq, "این جدول دیگر در دسترس نیست. دوباره /metro بزنید.");
+  if (!v) return ack(env, cq, "این جدول دیگه در دسترس نیست. دوباره /metro بزن.");
   const n = v.data.stations.length;
   const idx = (s) => {
     const k = Number(s);
