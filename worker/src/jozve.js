@@ -18,17 +18,17 @@ const JOZVE_MENU_KEY = "jozve_menu_msg";
 const RATE_WINDOW = 600;
 const RATE_MAX = 2; // سقف مشترک: باز کردن /jozve و گرفتن فایل با هم، برای کاربر عادی
 const LIMIT_TEXT = "لطفاً کمی صبر کن؛ هر نفر حداکثر ۲ درخواست توی ۱۰ دقیقه می‌تونه بده.";
-const MAX_NAME_BYTES = 29; // callback_data حداکثر ۶۴ بایته: «j:ef:» + درس + «|» + استاد
+export const MAX_NAME_BYTES = 29; // callback_data حداکثر ۶۴ بایته: «j:ef:» + درس + «|» + استاد
 const MAX_FILES_PER_SEND = 10;
-const EXAM_WORD = "نمونه سوال";
+export const EXAM_WORD = "نمونه سوال";
 const CONFIRM_TTL = 120; // پیام تأیید ثبت فایل بعد از ۲ دقیقه پاک می‌شه (کرون هر دقیقه، همون cleanupMetroMessages)
 const NEW_KIND_WORD = new Map([["کتاب", "book"], ["دوره", "course"], ["چنل", "channel"]]);
-const NEW_KIND_FORMAT = {
+export const NEW_KIND_FORMAT = {
   book: "کتاب | نام کتاب | نویسنده",
   course: "دوره | نام دوره | مدرس",
   channel: "چنل | نام چنل | موضوع",
 };
-const LABEL = { note: "جزوه", exam: "نمونه‌سوال", book: "کتاب", course: "دوره", channel: "چنل مفید" };
+export const LABEL = { note: "جزوه", exam: "نمونه‌سوال", book: "کتاب", course: "دوره", channel: "چنل مفید" };
 const nowS = () => Math.floor(Date.now() / 1000);
 const bytes = (s) => new TextEncoder().encode(s).length;
 
@@ -203,15 +203,15 @@ function grid(buttons, tail = []) {
 }
 
 // دسته‌ها: "note" یا "exam"؛ هر کدوم جدول خودشون رو دارن
-const TABLE = { note: "jozve_files", exam: "exam_files", book: "book_files", course: "course_files", channel: "channel_files" };
+export const TABLE = { note: "jozve_files", exam: "exam_files", book: "book_files", course: "course_files", channel: "channel_files" };
 const CB = { note: { c: "j:c:", f: "j:f:" }, exam: { c: "j:ec:", f: "j:ef:" } };
 // متن خالی‌بودن هر نوع (یک‌دست و خودمونی)
-const EMPTY = { note: "هنوز جزوه‌ای ثبت نشده.", exam: "هنوز نمونه‌سوالی ثبت نشده.", book: "هنوز کتابی ثبت نشده.", course: "هنوز دوره‌ای ثبت نشده.", channel: "هنوز چنلی ثبت نشده." };
-const TITLE = { note: "جزوه‌ها", exam: "نمونه‌سوال", book: "کتاب‌ها", course: "دوره‌ها", channel: "چنل‌های مفید" };
+export const EMPTY = { note: "هنوز جزوه‌ای ثبت نشده.", exam: "هنوز نمونه‌سوالی ثبت نشده.", book: "هنوز کتابی ثبت نشده.", course: "هنوز دوره‌ای ثبت نشده.", channel: "هنوز چنلی ثبت نشده." };
+export const TITLE = { note: "جزوه‌ها", exam: "نمونه‌سوال", book: "کتاب‌ها", course: "دوره‌ها", channel: "چنل‌های مفید" };
 // درس‌هایی که دسته ندارن، دروس اختصاصی حساب می‌شن (جدول‌ها: عمومی، معارف و پایه جدا ثبت شدن)
-const DEFAULT_CATEGORY = "دروس اختصاصی";
+export const DEFAULT_CATEGORY = "دروس اختصاصی";
 const CATEGORY_ORDER = ["دروس عمومی", "معارف", "دروس پایه", "دروس اختصاصی"];
-const MAX_CATEGORY_BYTES = 40;
+export const MAX_CATEGORY_BYTES = 40;
 
 // دسته‌ی هر درس (از جدول course_categories)؛ درسی که دسته نداره زیر «دروس اختصاصی» میاد
 async function categoryMap(env) {

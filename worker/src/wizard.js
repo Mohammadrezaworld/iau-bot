@@ -41,16 +41,16 @@ const kindButtons = () => ({
 const skipButton = { inline_keyboard: [[{ text: "یک روزه / بدون یادداشت", callback_data: "w:skip" }]] };
 const confirmButtons = { inline_keyboard: [[{ text: "ثبت", callback_data: "w:ok" }, { text: "لغو", callback_data: "w:stop" }]] };
 
-async function getSession(env, userId) {
+export async function getSession(env, userId) {
   return env.DB.prepare("SELECT * FROM admin_sessions WHERE user_id = ?").bind(userId).first();
 }
-async function saveSession(env, userId, flow, step, data) {
+export async function saveSession(env, userId, flow, step, data) {
   await env.DB.prepare(
     `INSERT INTO admin_sessions (user_id, flow, step, data, updated_utc) VALUES (?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET flow = excluded.flow, step = excluded.step, data = excluded.data, updated_utc = excluded.updated_utc`
   ).bind(userId, flow, step, JSON.stringify(data), nowUtc()).run();
 }
-async function clearSession(env, userId) {
+export async function clearSession(env, userId) {
   await env.DB.prepare("DELETE FROM admin_sessions WHERE user_id = ?").bind(userId).run();
 }
 

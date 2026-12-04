@@ -50,4 +50,20 @@ const gdt = plan("DELETE FROM group_file_tokens WHERE file_id = ?", 1);
 ok("retag/untag token delete uses group_file_tokens_file", gdt.includes("group_file_tokens_file") && !gdt.includes("SCAN"));
 const gdf = plan("DELETE FROM group_files WHERE id = ?", 1);
 ok("untag file delete uses group_files primary key", !gdf.includes("SCAN"));
+// مدیریت محتوای مالک (content_admin.js): فهرست صفحه‌ای با کلید شناسه، نمای مورد، ویرایش، حذف، ردیف تازه
+for (const t of ["jozve_files", "exam_files", "book_files", "course_files", "channel_files"]) {
+  const q = {
+    "page older": plan(`SELECT id, course, professor, title FROM ${t} WHERE id < ? ORDER BY id DESC LIMIT ?`, 10, 9),
+    "page newer": plan(`SELECT id, course, professor, title FROM ${t} WHERE id > ? ORDER BY id LIMIT ?`, 10, 9),
+    "has newer": plan(`SELECT id FROM ${t} WHERE id > ? ORDER BY id LIMIT 1`, 10),
+    "has older": plan(`SELECT id FROM ${t} WHERE id < ? ORDER BY id DESC LIMIT 1`, 10),
+    "item": plan(`SELECT id, course, professor, title, file_name, channel_msg_id FROM ${t} WHERE id = ?`, 1),
+    "by channel msg": plan(`SELECT id, course, professor, title, file_name, channel_msg_id FROM ${t} WHERE channel_msg_id = ?`, 1),
+    "update": plan(`UPDATE ${t} SET professor = ? WHERE id = ?`, "x", 1),
+    "delete": plan(`DELETE FROM ${t} WHERE id = ?`, 1),
+  };
+  for (const [name, p] of Object.entries(q)) ok(`content manage ${t} ${name} uses an index (no SCAN)`, !p.includes("SCAN") && /SEARCH|PRIMARY KEY|INDEX/.test(p));
+}
+const ccat = plan("SELECT category FROM course_categories WHERE course = ?", "x");
+ok("content manage category lookup uses course_categories primary key", !ccat.includes("SCAN"));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

@@ -13,6 +13,7 @@ import { cleanPostText, inTehranQuietHours, handleStatusRefresh, isJunkBalePost 
 import { prepareBatch, handleBatchCallback, expireBatches, listStalledBatches, approveBatch, createBatch } from "./batches.js";
 import { scrapeSettingsCommand, handleScrapeSettingsCallback } from "./scrape_mode.js";
 import { ADMIN_MENU } from "./admin_menu.js";
+import { handleContentCallback } from "./content_admin.js";
 import { isAdmin, isOwner } from "./admin.js";
 import { buildBackup } from "./admin.js";
 import { sendJsonDocument, tg } from "./telegram.js";
@@ -292,6 +293,11 @@ async function dispatchUpdate(env, update, ctx = null) {
     // یادآوری رویداد: فقط مالک؛ ارسال به گروه با تأیید او
     if (data.startsWith("rm2:")) return handleReminderCallback(env, cq, ctx);
     if (!cq.message || !cq.message.chat) return tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+    if (data.startsWith("cm:")) {
+      // مدیریت محتوا: فقط مالک در پیوی؛ بقیه (حتی ادمین‌ها) هیچ جوابی نمی‌گیرن، فقط spinner بسته می‌شه
+      if (cq.message.chat.type === "private" && (await isOwner(env, cq.from.id))) await handleContentCallback(env, cq, ctx);
+      return tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+    }
     if (data.startsWith("d:") && cq.message.chat.type === "private") {
       // منوی شخصی جزوه‌ها در پیوی (کاربر عادی و ادمین)
       await handleDmCallback(env, cq);

@@ -20,6 +20,7 @@ import { editList } from "./wizard.js";
 import { jozveListText, jozveRemoveList, jozveCategoryCommand, openDmMenu, dmIsMember, sendGate, DM_NOT_MEMBER, takeDmClick } from "./jozve.js";
 import { scrapeLogText } from "./monitor.js";
 import { adminMenu } from "./admin_menu.js";
+import { handleContentMessage } from "./content_admin.js";
 
 // دستورهایی که سطح content هم مجازه
 const CONTENT_CMDS = new Set([
@@ -154,6 +155,7 @@ const HELP = [
   "/admins — فهرست ادمین‌ها (فقط مالک)",
   "/admin_add شناسه — افزودن ادمین و انتخاب سطح دسترسی (فقط مالک)",
   "/admin_remove شناسه — حذف ادمین (فقط مالک)",
+  "/manage — مدیریت محتوای کانال: فهرست، ویرایش، حذف و افزودن (فقط مالک)",
   "",
   "افزودن رویداد/شماره/لینک: فقط دستور رو بزن (مثلاً /event_add) و مرحله‌به‌مرحله جواب بده.",
   "حذف: /event_remove یا /call_remove یا /link_remove رو بزن و از دکمه‌ها انتخاب کن.",
@@ -170,6 +172,11 @@ export async function handleAdminMessage(env, message) {
 
   // کاربر عادی: بی‌صدا نادیده گرفته می‌شه
   if (!(await isAdmin(env, userId))) return;
+
+  // مدیریت محتوا (فقط مالک): /manage و پیام‌های جلسه‌ی فعالش. غیرمالک برای /manage هیچ جوابی نمی‌گیره.
+  const owner = await isOwner(env, userId);
+  if (!owner && parseCmd(message.text).cmd === "/manage") return;
+  if (owner && (await handleContentMessage(env, message))) return;
 
   const role = await getRole(env, userId);
   if (message.document) {
