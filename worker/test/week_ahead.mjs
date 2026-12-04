@@ -37,7 +37,9 @@ ok("weekAheadNow: Sat 00:30 Tehran is a normal day", !weekAheadNow(Date.UTC(2026
 at(2026, 10, 22, 22, 0); // پنجشنبه ۲۲:۰۰
 const thu = await ask("/week");
 ok("Thu 22:00 /week answers the current week (week ۶)", thu && thu.text.includes("هفته ۶") && !thu.text.includes("پیش رو"));
-ok("/week shows a term progress bar with a percent", thu && /پیشرفت ترم: [▓░]{10} [۰-۹]+٪/.test(thu.text));
+ok("/week shows the bar on its own line", thu && /\n[▓░]{10}\n/.test(thu.text) && !thu.text.includes("پیشرفت"));
+ok("/week says percent gone and days left", thu && /[۰-۹]+٪ ترم گذشته، [۰-۹]+ روز تا آخر کلاس‌ها مونده/.test(thu.text));
+ok("last day of classes says so", buildAnswer("/week", "2026-09-12", "2027-01-01").includes("امروز آخرین روز کلاس‌هاست"));
 
 at(2026, 10, 23, 17, 0); // جمعه ۱۷:۰۰
 const fri5 = await ask("/week");
@@ -59,7 +61,7 @@ ok("Fri 19:00 /week in DM answers the week ahead", dm && dm.text.includes("هف�
 ok("last Friday evening: week ahead is past the term", buildAnswer("/week", "2026-09-12", "2027-01-01", { ahead: true }) === "کلاس‌های این ترم تمام شده.");
 // قبل از ترم: جمعه‌ی قبل از شروع، پیش رو = هفته‌ی ۱ بدون نوار
 const pre = buildAnswer("/week", "2026-09-12", "2026-09-11", { ahead: true });
-ok("Friday before term start: week ahead is week ۱ with no bar", pre.includes("هفته ۱") && !pre.includes("پیشرفت"));
+ok("Friday before term start: week ahead is week ۱ with no bar", pre.includes("هفته ۱") && !pre.includes("ترم گذشته"));
 ok("termProgress: day 1 ≈1%, last day 100%", termProgress("2026-09-12", "2026-09-12").pct === 1 && termProgress("2026-09-12", "2027-01-01").pct === 100);
 ok("/next is unchanged", !buildAnswer("/next", "2026-09-12", "2026-10-23", { ahead: true }).includes("پیش رو"));
 

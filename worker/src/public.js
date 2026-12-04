@@ -73,7 +73,9 @@ export function buildAnswer(cmd, startIso, today, opts = {}) {
   const lines = [head, rangeText(startIso, idx)];
   if (!before) {
     const p = termProgress(startIso, today);
-    lines.push(`پیشرفت ترم: ${p.bar} ${faNum(p.pct)}٪`);
+    const left = daysBetween(today, endOfClasses(startIso));
+    const tail = left > 0 ? `${faNum(left)} روز تا آخر کلاس‌ها مونده` : "امروز آخرین روز کلاس‌هاست";
+    lines.push(p.bar, `${faNum(p.pct)}٪ ترم گذشته، ${tail}`);
   }
   return lines.join("\n");
 }
