@@ -34,10 +34,15 @@ const bk = raw.prepare("SELECT * FROM group_file_backup").all();
 ok("/tag copies the file to the private backup channel (-100 added)", bk.length === 1 && sent.some((x) => x.m === "copyMessage" && x.chat_id === "-1006093339877" && x.from_chat_id === "-100555" && x.message_id === 700));
 ok("nothing is copied to the public channel at /tag time", !sent.some((x) => x.m === "copyMessage" && x.chat_id === "-1004434418889"));
 const fid = bk[0].file_id;
+ok("backup copy carries the /tag label as caption", sent.some((x) => x.m === "copyMessage" && x.chat_id === "-1006093339877" && x.caption === "📚 جزوه مدار الکتریکی استاد سرهنگ زاده"));
 
 // re-/tag: no second backup
 sent.length = 0;
 await hook({ update_id: upd++, message: { message_id: 702, date: 1200, chat: GROUP, from: { id: 405 }, text: "/tag جزوه مدار الکتریکی استاد سرهنگ زاده", reply_to_message: doc } });
+sent.length = 0;
+await hook({ update_id: upd++, message: { message_id: 703, date: 1250, chat: GROUP, from: { id: 405 }, text: "/tag جزوه مدار استاد سرهنگ زاده", reply_to_message: doc } });
+ok("re-/tag with a new label edits the backup caption", sent.some((x) => x.m === "editMessageCaption" && x.chat_id === "-1006093339877" && x.message_id === bk[0].backup_msg_id && x.caption === "📚 جزوه مدار استاد سرهنگ زاده") && !sent.some((x) => x.m === "copyMessage"));
+await hook({ update_id: upd++, message: { message_id: 704, date: 1260, chat: GROUP, from: { id: 405 }, text: "/tag جزوه مدار الکتریکی استاد سرهنگ زاده", reply_to_message: doc } });
 ok("re-/tag keeps the single backup", raw.prepare("SELECT COUNT(*) n FROM group_file_backup").get().n === 1 && !sent.some((x) => x.m === "copyMessage"));
 
 // چک قبل از ۶ ساعت: کاری نمی‌کنه
@@ -82,6 +87,7 @@ raw.exec("DELETE FROM group_file_backup WHERE file_id >= 5000");
 raw.exec("INSERT INTO group_files (source, chat_id, message_id, file_name, caption, date_utc, course) VALUES ('group','-100555',800,'x.pdf','تمرین مدار','1','تمرین مدار')");
 sent.length = 0;
 r = await checkTaggedBackups(env, t1 + 6 * BACKUP_CHECK_EVERY);
+ok("cron backfill copy carries the label caption", sent.some((x) => x.m === "copyMessage" && x.message_id === 800 && x.caption === "📚 تمرین مدار"));
 ok("old tagged file without backup gets one from the cron", r.backed === 1 && raw.prepare("SELECT COUNT(*) n FROM group_file_backup WHERE orig_msg_id = 800").get().n === 1);
 // قدیمی که پستش قبلاً پاک شده: یه بار علامت می‌خوره و دیگه تکرار نمی‌شه
 raw.exec("INSERT INTO group_files (source, chat_id, message_id, file_name, caption, date_utc, course) VALUES ('group','-100555',801,'y.pdf','z','1','z')");
