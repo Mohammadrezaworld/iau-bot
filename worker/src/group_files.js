@@ -339,6 +339,7 @@ export async function attachPendingText(env, msg) {
 }
 
 export const TAG_ACK_TTL = 600;
+export const TAG_HELP = "📎 برای ثبت این فایل، اسم درس (و اگه می‌دونی استاد) رو بعد از /tag بنویس:\n/tag ریاضی ۱ حسن زاده\n\n✏️ اشتباه شد؟ دوباره /tag بزن، جای قبلی رو می‌گیره.\n🗑 برای حذف از جزوه‌ها: /untag\n\n(این پیام ۱۰ دقیقه دیگه پاک می‌شه)";
 
 // پیام موقت ربات (ثبت شد / حذف شد): کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
 async function tempAck(env, chatId, replyTo, text) {
@@ -377,7 +378,8 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const toks = tokensOf(arg || "");
   if (!doc || !allowed || !toks.length) {
     if (doc && allowed) {
-      await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: "روی فایل ریپلای کن و بنویس: /tag درس استاد\nمثلاً: /tag ریاضی ۱ حسن زاده" });
+      // راهنما موقته (۱۰ دقیقه) و زیر خود فایل میاد، چون پیام دستور ممکنه پاک بشه
+      await tempAck(env, msg.chat.id, r.message_id, TAG_HELP);
     }
     return false;
   }
