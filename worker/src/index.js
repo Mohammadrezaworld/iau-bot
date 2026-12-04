@@ -2,7 +2,7 @@
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
 import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
-import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
+import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, handleUntagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
 import { processReminders, handleReminderCallback } from "./reminders.js";
 import { handleCallback } from "./wizard.js";
@@ -210,6 +210,13 @@ async function handleGroupMessage(env, msg) {
     if (!jozveOn) return tryDeleteMessage(env, msg.chat.id, msg.message_id);
     const admin = await isAdmin(env, msg.from.id);
     if (admin || (await takeCooldown(env, msg.from.id))) await handleTagCommand(env, msg, parseCmd(msg.text).arg, admin);
+    return tryDeleteMessage(env, msg.chat.id, msg.message_id);
+  }
+  // /untag روی فایل گروه (ادمین یا فرستنده‌ی فایل): فایل از جزوه‌ها حذف می‌شه
+  if (cmd === "/untag" && msg.from && !msg.from.is_bot) {
+    if (!jozveOn) return tryDeleteMessage(env, msg.chat.id, msg.message_id);
+    const admin = await isAdmin(env, msg.from.id);
+    if (admin || (await takeCooldown(env, msg.from.id))) await handleUntagCommand(env, msg, admin);
     return tryDeleteMessage(env, msg.chat.id, msg.message_id);
   }
   // پیام متنی بعد از فایل بی‌نشون همون فرستنده: نشون اون فایل می‌شه (بی‌صدا؛ پیام بعدش مثل همیشه پردازش می‌شه)

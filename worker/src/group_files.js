@@ -340,6 +340,35 @@ export async function attachPendingText(env, msg) {
 
 export const TAG_ACK_TTL = 600;
 
+// پیام موقت ربات (ثبت شد / حذف شد): کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
+async function tempAck(env, chatId, replyTo, text) {
+  const ack = await tg(env, "sendMessage", { chat_id: chatId, reply_to_message_id: replyTo, disable_notification: true, text });
+  if (ack && ack.message_id) {
+    await env.DB.prepare(
+      "INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc"
+    ).bind(chatId, ack.message_id, nowS() + TAG_ACK_TTL).run();
+  }
+  return ack;
+}
+
+// /untag (ریپلای روی فایل یا عکس؛ ادمین یا فرستنده‌ی همون فایل): فایل کلاً از جزوه‌ها حذف می‌شه و دیگه جواب درخواستی نمی‌شه.
+// خود پیام توی گروه می‌مونه؛ اگه بعداً /tag بخوره دوباره ثبت می‌شه.
+export async function handleUntagCommand(env, msg, isAdminUser) {
+  const r = msg.reply_to_message;
+  const doc = r && (groupDocOf(r) || photoOf(r));
+  const allowed = isAdminUser || (r && r.from && msg.from && r.from.id === msg.from.id);
+  if (!doc || !allowed) return false;
+  const id = await fileIdOf(env, msg.chat.id, r.message_id);
+  if (!id) {
+    await tempAck(env, msg.chat.id, r.message_id, "این فایل توی جزوه‌ها ثبت نشده بود.");
+    return false;
+  }
+  await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
+  await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
+  return true;
+}
+
 // /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
 export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const r = msg.reply_to_message;
@@ -358,20 +387,18 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
     id = await fileIdOf(env, msg.chat.id, r.message_id);
   }
   if (!id) return false;
-  for (const t of toks) {
+  // تگ جای تگ قبلی رو می‌گیره: کلمه‌های فایل از نو ساخته می‌شن (اسم فایل + کپشن اصلی پیام + همین تگ)،
+  // پس اگه کسی اشتباه تگ کرد، با یه /tag درست، کلمه‌های اشتباه پاک می‌شن
+  const keep = fileTokens({ file_name: doc.file_name, caption: r.caption || "" });
+  await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
+  for (const t of [...new Set([...keep, ...toks])]) {
     await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, id).run();
   }
   // برچسب دستی همیشه کپشن دکمه می‌شه
   // course هم پر می‌شه چون labelOf اول course رو نشون می‌ده (اسم فایل فینگلیش «madar Electeriki» ضعیف حساب نمی‌شه و جای برچسب رو می‌گرفت)
   const label = String(arg).trim().slice(0, 200);
   await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
-  const ack = await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
-  // پیام «ثبت شد» موقته: کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
-  if (ack && ack.message_id) {
-    await env.DB.prepare(
-      "INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc"
-    ).bind(msg.chat.id, ack.message_id, nowS() + TAG_ACK_TTL).run();
-  }
+  await tempAck(env, msg.chat.id, r.message_id, `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}`);
   return true;
 }
 

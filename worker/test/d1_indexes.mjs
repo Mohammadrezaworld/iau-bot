@@ -35,4 +35,9 @@ const gp2 = plan("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ? AN
 ok("pending cleanup uses group_pending primary key", gp2.includes("PRIMARY KEY") && !gp2.includes("SCAN"));
 const gp3 = plan("SELECT caption FROM group_files WHERE id = ?", 1);
 ok("file caption read uses group_files primary key", gp3.includes("PRIMARY KEY") && !gp3.includes("SCAN") || gp3.includes("INTEGER PRIMARY KEY"));
+// /tag دوباره و /untag: پاک‌کردن کلمه‌های یه فایل و خود فایل
+const gdt = plan("DELETE FROM group_file_tokens WHERE file_id = ?", 1);
+ok("retag/untag token delete uses group_file_tokens_file", gdt.includes("group_file_tokens_file") && !gdt.includes("SCAN"));
+const gdf = plan("DELETE FROM group_files WHERE id = ?", 1);
+ok("untag file delete uses group_files primary key", !gdf.includes("SCAN"));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);
