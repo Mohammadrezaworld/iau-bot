@@ -342,6 +342,13 @@ export const TAG_ACK_TTL = 300; // «ثبت شد» / «حذف شد»: ۵ دقی�
 export const TAG_HELP_TTL = 600; // راهنما: ۱۰ دقیقه (باید خونده بشه)
 export const TAG_HELP = "📎 برای ثبت این فایل، اسم درس (و اگه می‌دونی استاد) رو بعد از /tag بنویس:\n/tag ریاضی ۱ حسن زاده\n\n✏️ اشتباه شد؟ دوباره /tag بزن، جای قبلی رو می‌گیره.\n🗑 برای حذف از جزوه‌ها: /untag\n\n(این پیام ۱۰ دقیقه دیگه پاک می‌شه)";
 
+export const JOZVE_ANSWER_TTL = 1800;
+async function tempMark(env, chatId, messageId, ttl) {
+  await env.DB.prepare(
+    "INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc"
+  ).bind(chatId, messageId, nowS() + ttl).run();
+}
+
 // پیام موقت ربات (ثبت شد / حذف شد): کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
 async function tempAck(env, chatId, replyTo, text, ttl = TAG_ACK_TTL) {
   const ack = await tg(env, "sendMessage", { chat_id: chatId, reply_to_message_id: replyTo, disable_notification: true, text });
@@ -533,11 +540,13 @@ export async function answerJozveRequest(env, msg, terms) {
     .filter((x) => x.url)
     .map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
   if (!rows.length) return false;
-  await tg(env, "sendMessage", {
+  const sent = await tg(env, "sendMessage", {
     chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
     text: header,
     reply_markup: { inline_keyboard: rows },
   });
+  // جواب جزوه بعد از ۳۰ دقیقه پاک می‌شه تا گروه شلوغ نمونه (کران دقیقه‌ای)
+  if (sent && sent.message_id) await tempMark(env, msg.chat.id, sent.message_id, JOZVE_ANSWER_TTL);
   return true;
 }
 

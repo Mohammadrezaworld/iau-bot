@@ -37,7 +37,8 @@ const cases = [
   ["group button m:", gcb("m:n")], ["group button j:n", gcb("j:n")],
 ];
 const out = [];
-for (const [name, u] of cases) { const r = await send(u); out.push([name, r.status === 200 && r.calls.length === 0 ? "silent" : "ANSWERED", r.calls.map((c) => c.m).join(",")]); }
+// دکمه‌ی گروه در ساعت سکوت فقط یه پاپ‌آپ answerCallbackQuery می‌گیره (پیامی توی گروه نمی‌ره) تا دکمه هی نچرخه
+for (const [name, u] of cases) { const r = await send(u); const cbOnly = !!u.callback_query && r.calls.length === 1 && r.calls[0].m === "answerCallbackQuery"; out.push([name, r.status === 200 && (r.calls.length === 0 || cbOnly) ? "silent" : "ANSWERED", r.calls.map((c) => c.m).join(",")]); }
 // پیوی و مالک در ساعت سکوت باید کار کنن
 const d = await send(dm("/start"));
 out.push(["DM /start (user)", d.calls.some((c) => c.m === "sendMessage") ? "answered" : "SILENT(bad)", d.calls.map((c) => c.m).join(",")]);
