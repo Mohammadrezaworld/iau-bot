@@ -34,7 +34,8 @@ at(2026, 10, 23, 23, 50);
 const fri = await ask("فردا هفته فرد؟");
 ok("Fri 23:50 «فردا هفته فرد؟» answers the week that starts tomorrow (week ۷ فرد)", fri && fri.text.includes("هفته ۷") && fri.text.includes("فرد") && fri.reply_to_message_id);
 const friNow = await ask("این هفته فرد؟");
-ok("Fri 23:50 «این هفته فرد؟» still answers the current week (week ۶ زوج)", friNow && friNow.text.includes("هفته ۶") && friNow.text.includes("زوج"));
+// قانون جدید: جمعه از ۱۸ به بعد «این هفته» = هفته‌ی پیش رو
+ok("Fri 23:50 «این هفته فرد؟» answers the week ahead (week ۷ فرد)", friNow && friNow.text.includes("هفته‌ی پیش رو") && friNow.text.includes("هفته ۷") && friNow.text.includes("فرد"));
 
 // چهارشنبه ۱۰:۰۰ (هفته‌ی ۶ = زوج؛ فردا پنجشنبه همان هفته)
 at(2026, 10, 21, 10, 0);

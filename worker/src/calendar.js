@@ -37,6 +37,24 @@ export function weekRange(startIso, idx) {
   return { from: sat, to: addDays(sat, 6) };
 }
 
+// جمعه از ساعت ۱۸ (تهران) به بعد، «این هفته» یعنی هفته‌ی پیش رو (پنجشنبه کلاس داریم، پس فقط جمعه‌عصر)
+export const WEEK_AHEAD_HOUR = 18;
+export function weekAheadNow(now = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Tehran", weekday: "short", hour: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(now)).map((x) => [x.type, x.value]));
+  return p.weekday === "Fri" && Number(p.hour) >= WEEK_AHEAD_HOUR;
+}
+
+// نوار پیشرفت ترم: «▓▓▓▓▓▓▓░░░ ۷۲٪»
+export function termProgress(startIso, todayIso, cells = 10) {
+  const total = WEEKS * 7;
+  const done = Math.min(total, Math.max(0, daysBetween(startIso, todayIso) + 1));
+  const pct = Math.round((done / total) * 100);
+  const full = Math.min(cells, Math.floor((done / total) * cells));
+  return { pct, bar: "▓".repeat(full) + "░".repeat(cells - full) };
+}
+
 export const endOfClasses = (startIso) => addDays(startIso, WEEKS * 7 - 1);
 
 const fa = (n) => new Intl.NumberFormat("fa-IR").format(n);
