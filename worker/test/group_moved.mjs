@@ -12,6 +12,7 @@ globalThis.fetch = async (u, o) => {
   const m = String(u).split("/").pop(); const b = o && o.body ? JSON.parse(o.body) : {};
   sent.push({ m, ...b });
   if (m === "getChatMember") return Response.json({ ok: true, result: { status: memberStatus } });
+  if (m === "getMe") return Response.json({ ok: true, result: { id: 1, is_bot: true, username: "iau_test_bot" } });
   if (m === "createChatInviteLink") return Response.json({ ok: true, result: { invite_link: "https://t.me/+JOIN1" } });
   return Response.json({ ok: true, result: { message_id: ++mid } });
 };
@@ -35,6 +36,7 @@ ok("second user within guide window: no new guide sent", msgs().length === 0 && 
 const real = Date.now; Date.now = () => real() + 61000;
 sent.length = 0; await g(79, "/call", 91);
 ok("after window: new single guide sent", msgs().length === 1 && /پیوی ربات/.test(msgs()[0].text));
+ok("guide has a button that opens the bot's DM", msgs()[0].reply_markup?.inline_keyboard?.[0]?.[0]?.url === "https://t.me/iau_test_bot?start=menu");
 Date.now = real;
 sent.length = 0; await g(77, "/updates", 41);
 ok("group /updates: silently deleted", msgs().length === 0 && dels().some(x => x.message_id === 41));

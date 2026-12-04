@@ -258,7 +258,30 @@ function topMarkup() {
 
 // /jozve در گروه: منوی گروه حذف شده؛ دستور پاک می‌شه و کاربر به پیوی ربات راهنمایی می‌شه.
 // (تا وقتی منوی شخصی پیوی آماده نشده، این تغییر merge نمی‌شه)
-const GROUP_GUIDE = "این خدمت از این به بعد از پیوی ربات گرفته می‌شه. به ربات در پیوی پیام بده.";
+const GROUP_GUIDE = "این خدمت از پیوی ربات گرفته می‌شه تا گروه شلوغ نشه 👇";
+
+// یوزرنیم ربات برای لینک پیوی (getMe یک بار، بعد از settings)
+export async function botUsername(env) {
+  if (env.BOT_USERNAME) return env.BOT_USERNAME;
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'bot_username'").first();
+  if (row && row.value) return row.value;
+  try {
+    const me = await tg(env, "getMe", {});
+    if (me && me.username) {
+      await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('bot_username', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(me.username).run();
+      return me.username;
+    }
+  } catch (err) {
+    console.error("get_me", err && err.message ? err.message : "unknown");
+  }
+  return "";
+}
+
+// دکمه‌ی «باز کردن پیوی ربات» (اگه یوزرنیم معلوم باشه)
+async function dmLinkMarkup(env) {
+  const u = await botUsername(env);
+  return u ? { inline_keyboard: [[{ text: "باز کردن پیوی ربات", url: `https://t.me/${u}?start=menu`, style: "primary" }]] } : undefined;
+}
 // دستورهایی که از گروه به پیوی منتقل شدن: یک راهنمای مشترک برای گروه.
 // اگه راهنما هنوز فعاله، همون پیام می‌مونه و زمانش تمدید میشه؛ دستور کاربر هم پاک می‌شه.
 const GROUP_GUIDE_KEY = "group_guide_msg";
@@ -275,7 +298,8 @@ export async function groupMovedGuide(env, chatId, msgId) {
     ).bind(GROUP_GUIDE_KEY, JSON.stringify({ ...st, until: now + MENU_TTL })).run();
     return;
   }
-  const sent = await tg(env, "sendMessage", { chat_id: chatId, text: GROUP_GUIDE });
+  const markup = await dmLinkMarkup(env);
+  const sent = await tg(env, "sendMessage", { chat_id: chatId, text: GROUP_GUIDE, ...(markup ? { reply_markup: markup } : {}) });
   await rememberMsg(env, chatId, sent.message_id, MENU_TTL);
   await env.DB.prepare(
     "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"

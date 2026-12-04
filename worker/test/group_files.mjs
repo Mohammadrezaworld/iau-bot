@@ -253,7 +253,10 @@ ok("/tag message is deleted", sent.some((x) => x.m === "deleteMessage" && x.mess
   const ackMsg = [...sent].reverse().find((x) => x.m === "sendMessage" && x.reply_to_message_id === 5009 && String(x.text).startsWith("🏷"));
   const row = raw.prepare("SELECT delete_at_utc AS d FROM metro_messages WHERE chat_id = -100555").all();
   const now = Math.floor(Date.now() / 1000);
-  ok("«ثبت شد» is queued for deletion in ~5 minutes", !!ackMsg && row.length === 1 && row[0].d >= now + 290 && row[0].d <= now + 310);
+  const short = row.filter((r) => r.d <= now + 600);
+  ok("«ثبت شد» is queued for deletion in ~5 minutes", !!ackMsg && short.length === 1 && short[0].d >= now + 290 && short[0].d <= now + 310);
+  const long = row.filter((r) => r.d > now + 600);
+  ok("jozve answers in the group are queued for deletion after ~30 minutes", long.length >= 1 && long.every((r) => r.d >= now + 1790 && r.d <= now + 1810));
 }
 sent.length = 0;
 await hook({ message: { message_id: 5011, date: 1200, chat: GROUP, from: { id: 499 }, text: "/tag تقلب", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
@@ -341,6 +344,24 @@ await cbq(5, "jt:1");
 sent.length = 0;
 await textAt(503, "جزوه مدار منطقی کسی داره؟", 9005, 2200);
 ok("on again: replies to the request", jozveSetting() === "1" && replies().length === 1);
+// /tag ضداسپم نداره: فرستنده می‌تونه پشت هم اصلاحش کنه
+{
+  const f = { message_id: 4901, date: 900, from: { id: 610 }, document: { file_name: "x1.pdf", mime_type: "application/pdf", file_unique_id: "kq1" } };
+  sent.length = 0;
+  await hook({ message: { message_id: 9010, date: 2400, chat: GROUP, from: { id: 610 }, text: "/tag ریاضی ۱", reply_to_message: f } });
+  await hook({ message: { message_id: 9011, date: 2401, chat: GROUP, from: { id: 610 }, text: "/tag ریاضی ۲ استاد نوری", reply_to_message: f } });
+  ok("two quick /tag by the sender both apply (no cooldown)", replies().filter((r) => /ثبت شد/.test(r.text)).length === 2 && capOf(4901) === "ریاضی ۲ استاد نوری");
+}
+// ضداسپم فقط بعد از جواب واقعی: پرسش بی‌نتیجه، امتحان دوباره‌ی فوری رو نمی‌سوزونه
+raw.prepare("DELETE FROM user_cooldowns").run();
+sent.length = 0;
+await textAt(504, "جزوه زبان باستانی سومری کسی داره؟", 9006, 2300);
+ok("no-result request: silent", replies().length === 0);
+await textAt(504, "جزوه مدار منطقی کسی داره؟", 9007, 2301);
+ok("immediate retry after a no-result request is still answered (cooldown not burnt)", replies().length === 1);
+sent.length = 0;
+await textAt(504, "جزوه مدار منطقی کسی داره؟", 9008, 2302);
+ok("after a real answer, the 30s cooldown applies", replies().length === 0);
 
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);

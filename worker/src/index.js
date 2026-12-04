@@ -177,13 +177,19 @@ async function groupSilenced(env, update) {
 }
 
 // ضداسپم ۳۰ ثانیه‌ای هر کاربر در گروه (دستورهای عمومی و پرسش جزوه مشترک)؛ false یعنی هنوز در مهلت است
-async function takeCooldown(env, userId) {
+async function inCooldown(env, userId) {
   const nowS = Math.floor(Date.now() / 1000);
   const row = await env.DB.prepare("SELECT last_utc FROM user_cooldowns WHERE user_id = ?").bind(userId).first();
-  if (row && nowS - row.last_utc < 30) return false;
+  return !!(row && nowS - row.last_utc < 30);
+}
+async function markCooldown(env, userId) {
   await env.DB.prepare(
     "INSERT INTO user_cooldowns (user_id, last_utc) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_utc = excluded.last_utc"
-  ).bind(userId, nowS).run();
+  ).bind(userId, Math.floor(Date.now() / 1000)).run();
+}
+async function takeCooldown(env, userId) {
+  if (await inCooldown(env, userId)) return false;
+  await markCooldown(env, userId);
   return true;
 }
 
@@ -209,14 +215,15 @@ async function handleGroupMessage(env, msg) {
   if (cmd === "/tag" && msg.from && !msg.from.is_bot) {
     if (!jozveOn) return tryDeleteMessage(env, msg.chat.id, msg.message_id);
     const admin = await isAdmin(env, msg.from.id);
-    if (admin || (await takeCooldown(env, msg.from.id))) await handleTagCommand(env, msg, parseCmd(msg.text).arg, admin);
+    // /tag ضداسپم نداره: فقط ادمین یا فرستنده‌ی فایل اثر داره و راهنماش هم فقط برای فرستنده میاد
+    await handleTagCommand(env, msg, parseCmd(msg.text).arg, admin);
     return tryDeleteMessage(env, msg.chat.id, msg.message_id);
   }
   // /untag روی فایل گروه (ادمین یا فرستنده‌ی فایل): فایل از جزوه‌ها حذف می‌شه
   if (cmd === "/untag" && msg.from && !msg.from.is_bot) {
     if (!jozveOn) return tryDeleteMessage(env, msg.chat.id, msg.message_id);
     const admin = await isAdmin(env, msg.from.id);
-    if (admin || (await takeCooldown(env, msg.from.id))) await handleUntagCommand(env, msg, admin);
+    await handleUntagCommand(env, msg, admin);
     return tryDeleteMessage(env, msg.chat.id, msg.message_id);
   }
   // پیام متنی بعد از فایل بی‌نشون همون فرستنده: نشون اون فایل می‌شه (بی‌صدا؛ پیام بعدش مثل همیشه پردازش می‌شه)
@@ -227,8 +234,10 @@ async function handleGroupMessage(env, msg) {
   if (jozveOn && !isQuestion && msg.from && !msg.from.is_bot) {
     const terms = parseJozveRequest(msg.text);
     if (terms && terms.length) {
-      if (!(await isAdmin(env, msg.from.id)) && !(await takeCooldown(env, msg.from.id))) return;
-      await answerJozveRequest(env, msg, terms);
+      // مهلت ضداسپم فقط وقتی مصرف می‌شه که ربات واقعاً جواب داده؛ پرسش بی‌نتیجه، امتحان دوباره رو نمی‌سوزونه
+      const admin = await isAdmin(env, msg.from.id);
+      if (!admin && (await inCooldown(env, msg.from.id))) return;
+      if ((await answerJozveRequest(env, msg, terms)) && !admin) await markCooldown(env, msg.from.id);
       return;
     }
   }
@@ -373,6 +382,11 @@ async function handleTelegramWebhook(request, env) {
     // ساعت سکوت: فایل جزوه‌ی گروه فقط ثبت می‌شه (بدون هیچ پیامی)
     if (update.message && groupMediaOf(update.message)) {
       await indexGroupMessage(env, update.message).catch((err) => console.error("group_file_index", err && err.message ? err.message : "unknown"));
+    }
+    // دکمه‌ی گروه در ساعت سکوت: فقط یه پاپ‌آپ کوتاه تا دکمه هی نچرخه (پیامی توی گروه نمی‌ره)
+    if (cq && cq.id) {
+      await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "ساعت سکوت گروهه (۲ تا ۶ صبح). از پیوی ربات استفاده کن.", show_alert: false })
+        .catch((err) => console.error("quiet_ack", err && err.message ? err.message : "unknown"));
     }
     return new Response("ok", { status: 200 });
   }
