@@ -6,3 +6,8 @@ __pycache__/
 # Wrangler local state (local D1 files)
 .wrangler/
 worker/.wrangler/
+
+# خروجی تلگرام دسکتاپ و SQL ورود جزوه‌ها (داده‌ی خصوصی گروه)
+result.json
+group_import.sql
+node_modules/

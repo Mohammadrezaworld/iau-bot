@@ -3,6 +3,7 @@
 import { tg, sendMessage, tryDeleteMessage, answerCallback } from "./telegram.js";
 import { isAdmin, getRole, audit } from "./admin.js";
 import { recordEvent } from "./monitor.js";
+import { indexChannelFile } from "./group_files.js";
 import { claimExternal, finishExternal, LeaseLostError, AmbiguousError } from "./effects.js";
 
 const RESULT_TTL = 300;
@@ -95,6 +96,9 @@ export async function handleJozvePost(env, post) {
     `INSERT OR IGNORE INTO ${TABLE[parsed.kind]} (course, professor, title, file_name, file_size, channel_msg_id, created_utc)
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).bind(parsed.course, parsed.professor, parsed.title || "", media.file_name, media.file_size, post.message_id, nowS()).run();
+  // ایندکس جستجوی پرسش‌های گروه؛ خطاش نباید ثبت فایل رو خراب کنه
+  await indexChannelFile(env, { ...parsed, file_name: media.file_name, channel_msg_id: post.message_id, created_utc: nowS() }, LABEL[parsed.kind])
+    .catch((err) => console.error("jozve_index", err && err.message ? err.message : "unknown"));
   if (group && post.caption) {
     await env.DB.prepare(
       "INSERT OR IGNORE INTO album_groups (media_group_id, kind, course, professor, title, created_utc) VALUES (?, ?, ?, ?, ?, ?)"

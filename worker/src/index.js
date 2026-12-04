@@ -2,6 +2,7 @@
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
 import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
+import { groupDocOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
 import { processReminders, handleReminderCallback } from "./reminders.js";
 import { handleCallback } from "./wizard.js";
@@ -175,6 +176,17 @@ async function groupSilenced(env, update) {
   return inTehranQuietHours(env);
 }
 
+// ضداسپم ۳۰ ثانیه‌ای هر کاربر در گروه (دستورهای عمومی و پرسش جزوه مشترک)؛ false یعنی هنوز در مهلت است
+async function takeCooldown(env, userId) {
+  const nowS = Math.floor(Date.now() / 1000);
+  const row = await env.DB.prepare("SELECT last_utc FROM user_cooldowns WHERE user_id = ?").bind(userId).first();
+  if (row && nowS - row.last_utc < 30) return false;
+  await env.DB.prepare(
+    "INSERT INTO user_cooldowns (user_id, last_utc) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_utc = excluded.last_utc"
+  ).bind(userId, nowS).run();
+  return true;
+}
+
 const GROUP_MOVED = ["/metro", "/call", "/links", "/events", "/next", "/term", "/left", "/updates"];
 // گروه: فقط دستورهای عمومی، با ضداسپم ۳۰ ثانیه‌ای برای هر کاربر (ادمین‌ها مستثنی)
 async function handleGroupMessage(env, msg) {
@@ -187,19 +199,40 @@ async function handleGroupMessage(env, msg) {
     return groupMovedGuide(env, msg.chat.id, msg.message_id);
   }
   if (cmd === "/jozve" && msg.from) return handleJozveCommand(env, msg);
+  // فایل جزوه‌ی گروه: فقط ثبت در ایندکس (پیامی فرستاده نمی‌شه)
+  if (groupDocOf(msg)) {
+    await indexGroupMessage(env, msg);
+    return;
+  }
+  // /tag روی فایل گروه (ادمین یا فرستنده‌ی فایل)؛ پیام دستور پاک می‌شه
+  const jozveOn = await jozveBotOn(env);
+  if (cmd === "/tag" && msg.from && !msg.from.is_bot) {
+    if (!jozveOn) return tryDeleteMessage(env, msg.chat.id, msg.message_id);
+    const admin = await isAdmin(env, msg.from.id);
+    if (admin || (await takeCooldown(env, msg.from.id))) await handleTagCommand(env, msg, parseCmd(msg.text).arg, admin);
+    return tryDeleteMessage(env, msg.chat.id, msg.message_id);
+  }
+  // پیام متنی بعد از فایل بی‌نشون همون فرستنده: نشون اون فایل می‌شه (بی‌صدا؛ پیام بعدش مثل همیشه پردازش می‌شه)
+  if (jozveOn && msg.text && !cmd.startsWith("/")) {
+    await attachPendingText(env, msg).catch((err) => console.error("jozve_pending", err && err.message ? err.message : "unknown"));
+  }
+  // پرسش آزاد «جزوه‌ی … کسی داره؟»: لینک پست‌های پیدا‌شده ریپلای می‌شه؛ پیام کاربر پاک نمی‌شه
+  if (jozveOn && !isQuestion && msg.from && !msg.from.is_bot) {
+    const terms = parseJozveRequest(msg.text);
+    if (terms && terms.length) {
+      if (!(await isAdmin(env, msg.from.id)) && !(await takeCooldown(env, msg.from.id))) return;
+      await answerJozveRequest(env, msg, terms);
+      return;
+    }
+  }
   if (!PUBLIC_CMDS.includes(cmd) || !msg.from) return;
   const userId = msg.from.id;
   // پیام دستوری کاربر بعد از پردازش پاک می‌شه (ربات فقط پیام‌های دستوری رو پاک می‌کنه)
   if (!(await isAdmin(env, userId))) {
-    const nowS = Math.floor(Date.now() / 1000);
-    const row = await env.DB.prepare("SELECT last_utc FROM user_cooldowns WHERE user_id = ?").bind(userId).first();
-    if (row && nowS - row.last_utc < 30) {
+    if (!(await takeCooldown(env, userId))) {
       if (!isQuestion) await tryDeleteMessage(env, msg.chat.id, msg.message_id); // اسپم: بی‌صدا پاک می‌شه
       return;
     }
-    await env.DB.prepare(
-      "INSERT INTO user_cooldowns (user_id, last_utc) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET last_utc = excluded.last_utc"
-    ).bind(userId, nowS).run();
   }
   // پرسش آزاد: جواب زیر خود پرسش (ریپلای) می‌آید تا معلوم باشه جواب مال کدوم پیامه
   await runPublic(env, msg.chat.id, cmd, isQuestion ? msg.message_id : null, isQuestion && asksTomorrow(msg.text) ? 1 : 0);
@@ -285,6 +318,7 @@ async function dispatchUpdate(env, update, ctx = null) {
       else if (data.startsWith("kw:")) await handleKeywordCallback(env, cq);
       else if (data.startsWith("hol:")) await handleHolidayCallback(env, cq);
       else if (data.startsWith("jrm:")) await handleJozveRemoveCallback(env, cq);
+      else if (data === "jt:0" || data === "jt:1") await handleJozveBotCallback(env, cq, await isOwner(env, cq.from.id));
       else await handleCallback(env, cq, ctx);
     }
     // Callback نامرتبط یا ردشده هم باید spinner تلگرام را ببندد؛ d:* پیوی عمداً خارج از scope این PR است.
@@ -301,7 +335,7 @@ async function dispatchUpdate(env, update, ctx = null) {
   const msg = update && update.message;
   if (msg && msg.chat) {
     if (msg.chat.type === "private") {
-      if (msg.from && (await isOwner(env, msg.from.id)) && ["/review", "/retry_update", "/resolve_update", "/scrape_settings"].includes(parseCmd(msg.text).cmd)) {
+      if (msg.from && (await isOwner(env, msg.from.id)) && ["/review", "/retry_update", "/resolve_update", "/scrape_settings", "/jozve_reindex"].includes(parseCmd(msg.text).cmd)) {
         return handleOwnerCommand(env, msg);
       }
       // کاربر عادی: فقط /start و /jozve؛ بقیه‌ی پیام‌ها بی‌صدا نادیده گرفته می‌شن
@@ -328,7 +362,13 @@ async function handleTelegramWebhook(request, env) {
   const cq = update && update.callback_query;
   const callbackChat = cq && cq.message && cq.message.chat;
   // ساعت سکوت گروه حفظ می‌شود؛ پس از guard، callbackها پیش از صف جواب داده می‌شوند.
-  if (update && (await groupSilenced(env, update))) return new Response("ok", { status: 200 });
+  if (update && (await groupSilenced(env, update))) {
+    // ساعت سکوت: فایل جزوه‌ی گروه فقط ثبت می‌شه (بدون هیچ پیامی)
+    if (update.message && groupDocOf(update.message)) {
+      await indexGroupMessage(env, update.message).catch((err) => console.error("group_file_index", err && err.message ? err.message : "unknown"));
+    }
+    return new Response("ok", { status: 200 });
+  }
   const isPrivateDmMenu = callbackChat?.type === "private" && String(cq?.data || "").startsWith("d:");
   if (cq?.id && !isPrivateDmMenu) await acknowledgeCallbackEarly(env, cq);
   if (cq?.id && isPrivateDmMenu) await acknowledgeDmCallbackEarly(env, cq);
@@ -414,6 +454,10 @@ async function handleOwnerCommand(env, msg) {
   }
   if (cmd === "/scrape_settings") {
     return scrapeSettingsCommand(env, chatId);
+  }
+  if (cmd === "/jozve_reindex") {
+    const n = await reindexChannel(env);
+    return tg(env, "sendMessage", { chat_id: chatId, text: `ایندکس جستجوی کانال جزوه به‌روز شد: ${n} فایل تازه.` });
   }
   if (cmd === "/retry_update") {
     const id = Number(arg.trim());

@@ -1,0 +1,414 @@
+// جزوه‌های گروه: فایل‌هایی که اعضا توی گروه می‌فرستن ثبت می‌شن (نام فایل + کپشن)،
+// و وقتی کسی بپرسه «جزوه‌ی مدار کسی داره؟» ربات لینک حداکثر ۳ پست پیدا‌شده رو ریپلای می‌کنه.
+// فایل‌های کانال جزوه (jozve_files و exam_files) هم توی همین ایندکس هستن (source = 'channel').
+// جستجو متنیه (توکن + پیشوند)، نه معنایی؛ هر کوئری با PRIMARY KEY جدول توکن‌ها اجرا می‌شه (بدون SCAN).
+import { tg } from "./telegram.js";
+
+const FILE_EXT = new Set(["pdf", "doc", "docx", "ppt", "pptx", "zip", "rar", "7z", "xls", "xlsx"]);
+const FILE_MIME = /^application\/(pdf|msword|vnd\.openxmlformats|vnd\.ms-|zip|x-rar|x-7z|vnd\.rar)/;
+const MAX_TOKENS = 40; // حداکثر توکن برای هر فایل
+const MAX_TERMS = 5; // حداکثر کلمه‌ی جستجو از هر پرسش
+const MAX_WORDS = 20; // پیام بلندتر پرسش جزوه حساب نمی‌شه
+const MAX_RESULTS = 3;
+const PER_TERM = 200; // سقف ردیف برای هر کلمه
+const nowS = () => Math.floor(Date.now() / 1000);
+
+// کلمه‌های درخواست («کسی داره؟»، «می‌خوام») و کلمه‌های بی‌اثر در جستجو
+const REQUEST_WORDS = new Set([
+  "داره", "دارین", "دارید", "دارن", "داری", "دارد", "میخوام", "میخواستم", "خوام", "خواستم", "خواستن", "لازم", "نیاز",
+  "بفرسته", "بفرستین", "بفرستید", "بفرستی", "بفرستن", "میشه", "کجاست", "کسی", "هست", "هستش", "دارم",
+]);
+const STOP_WORDS = new Set([
+  ...REQUEST_WORDS,
+  "نمونه", "سوال", "سوالات", "سوالای", "فایل", "pdf", "doc", "docx", "ppt", "pptx", "zip", "rar",
+  "استاد", "درس", "دکتر", "مهندس", "لطفا", "ممنون", "مرسی", "سلام", "دوستان", "بچه", "عزیزان", "همگی", "سپاس",
+  "کی", "اگه", "اگر", "یه", "یک", "رو", "را", "از", "با", "برای", "واسه", "این", "اون", "ان", "هم", "و", "یا", "که",
+  "به", "در", "تو", "توی", "کجا", "پیدا", "کنم", "کنید", "کنه", "کنین", "من", "ما", "شما", "مال", "اینجا", "گروه",
+  "جلسه", "ترم", "خب", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
+]);
+
+// یکسان‌سازی فارسی/عربی، ارقام، نیم‌فاصله و علائم
+export function normFa(s) {
+  return String(s || "")
+    .toLowerCase()
+    .replace(/[يى]/g, "ی")
+    .replace(/ك/g, "ک")
+    .replace(/[ةۀ]/g, "ه")
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ؤ/g, "و")
+    .replace(/[\u064B-\u065F\u0670]/g, "")
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+
+// «مدارهای» و «مدارها» → «مدار» (فقط وقتی ریشه حداقل ۳ حرفه)
+function stem(w) {
+  for (const suf of ["های", "ها"]) {
+    if (w.length - suf.length >= 3 && w.endsWith(suf)) return w.slice(0, -suf.length);
+  }
+  return w;
+}
+
+const isJozveWord = (w) => w.startsWith("جزو");
+
+// جدول مخفف و هم‌معنی درس‌ها: هم روی پرسش و هم روی اسم/کپشن فایل اجرا می‌شه،
+// پس «جزوه OS» به فایل «سیستم عامل» می‌رسه. ورودی‌ها روی متن یکسان‌شده (normFa) هستن؛ ترتیب مهمه.
+// عدد چسبیده («os2») جدا می‌شه: «سیستم عامل 2».
+const ALIASES = [
+  ["os|operating system|operating systems", "سیستم عامل"],
+  ["ds|data structure|data structures|ساختمان داده ها|ساختمان دادها|داده ساختارها|داده ساختار ها|داده ساختار|ساختارهای داده|ساختار های داده|ساختار داده ها|ساختار داده", "ساختمان داده"],
+  ["db|database|databases|دیتابیس|دیتا بیس", "پایگاه داده"],
+  ["ai|artificial intelligence", "هوش مصنوعی"],
+  ["ریاضیات گسسته|ریاضی گسسته|ساختمان های گسسته|ساختمانهای گسسته|ساختمان گسسته|discrete|discrete math", "گسسته"],
+  ["نظریه زبان ها و ماشین|نظریه زبانها و ماشین|نظریه زبان و ماشین|نظریه زبان ها|نظریه زبانها|اتوماتا|automata|toc", "نظریه زبان"],
+  ["differential equations", "معادلات دیفرانسیل"],
+  ["ریاضیات", "ریاضی"],
+  ["computer architecture|memari", "معماری کامپیوتر"],
+  ["ریز پردازنده|میکروپروسسور|microprocessor|micro", "ریزپردازنده"],
+  ["logic circuit|logic circuits|digital logic", "مدار منطقی"],
+  ["algorithm|algorithms|algo", "الگوریتم"],
+  ["advanced programming", "برنامه نویسی پیشرفته"],
+  ["signal|signals", "سیگنال"],
+  ["network|networks|networking", "شبکه"],
+  ["statistics|probability", "آمار"],
+  ["physics", "فیزیک"],
+  ["electronic|electronics", "الکترونیک"],
+  ["assembly", "اسمبلی"],
+  ["python", "پایتون"],
+].map(([from, to]) => [new RegExp(`(?<= )(?:${from.split("|").map((a) => normFa(a)).join("|")})(?: ?(\\d))?(?= )`, "g"), normFa(to)]);
+export function canonFa(text) {
+  let t = ` ${normFa(text)} `;
+  for (const [re, to] of ALIASES) t = t.replace(re, (_, d) => (d ? `${to} ${d}` : to));
+  return t.trim();
+}
+
+// توکن‌های قابل جستجو: بدون کلمه‌های بی‌اثر، «جزوه»، و کلمه‌های تک‌حرفی
+// canon=false: بدون جدول مخفف (برای تشخیص اسم فایل نامفهوم؛ «os2.pdf» اسم واضحی نیست)
+export function tokensOf(text, canon = true) {
+  const out = [];
+  for (const raw of (canon ? canonFa(text) : normFa(text)).split(" ")) {
+    // عدد تک‌رقمی («ریاضی ۲») نگه داشته می‌شه؛ حرف تنها نه
+    if ((raw.length < 2 && !/^\d$/.test(raw)) || STOP_WORDS.has(raw) || isJozveWord(raw)) continue;
+    const w = stem(raw);
+    if (!out.includes(w)) out.push(w);
+    if (out.length >= MAX_TOKENS) break;
+  }
+  return out;
+}
+
+// پرسش جزوه: کلمه‌ای که با «جزو» شروع بشه (یا «نمونه سوال») + علامت سؤال یا کلمه‌ی درخواست؛ خروجی کلمه‌های جستجو یا null
+export function parseJozveRequest(text) {
+  const raw = String(text || "");
+  if (!raw || raw.startsWith("/")) return null;
+  const words = normFa(raw).split(" ").filter(Boolean);
+  if (!words.length || words.length > MAX_WORDS) return null;
+  // «جزوه…» یا «نمونه سوال»
+  const wantsFile = words.some(isJozveWord) || (words.includes("نمونه") && words.some((w) => w.startsWith("سوال")));
+  if (!wantsFile) return null;
+  const asks = /[؟?]/.test(raw) || words.some((w) => REQUEST_WORDS.has(w));
+  if (!asks) return null;
+  return tokensOf(raw).slice(0, MAX_TERMS);
+}
+
+// فایل قابل ثبت پیام گروه (PDF، Word، PowerPoint، Excel، ZIP/RAR)
+export function groupDocOf(msg) {
+  const d = msg && msg.document;
+  if (!d) return null;
+  const name = String(d.file_name || "");
+  const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
+  if (!FILE_EXT.has(ext) && !FILE_MIME.test(String(d.mime_type || ""))) return null;
+  return { file_name: name, file_key: String(d.file_unique_id || "") };
+}
+
+// کلمه‌های جستجوی یک فایل: نام فایل (بی‌پسوند) + کپشن + درس و استاد (اگه دستی مشخص شده)
+// کپشن: فقط دو خط اول غیرخالی، و فقط خط‌های کوتاه (عنوان). خط بلند = توضیح/معرفی کتاب، جستجو رو شلوغ می‌کنه
+// (مثلاً معرفی کتاب یادگیری ماشین که «شبکه‌های عصبی» داره نباید برای «جزوه شبکه» بیاد)
+const CAPTION_LINE_MAX_WORDS = 12;
+export function captionHead(caption) {
+  return String(caption || "").split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 2)
+    .filter((l) => l.split(/\s+/).length <= CAPTION_LINE_MAX_WORDS).join(" ");
+}
+export function fileTokens(f) {
+  // «(1)» آخر اسم فایل شماره‌ی کپی دانلوده، نه شماره‌ی درس (وگرنه «ریاضی ۱» به «ریاضی 2 (1)» می‌خوره)
+  const name = String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "").replace(/\s*[(（]\s*[0-9۰-۹]{1,2}\s*[)）]\s*$/, "");
+  return tokensOf(`${name} ${f.course || ""} ${f.professor || ""} ${captionHead(f.caption)}`);
+}
+
+// نام فایل بی‌معنی: هیچ کلمه‌ی ۳حرفی‌ای جز کلمه‌های عمومی (scan، IMG، فایل…) نداره
+const GENERIC = new Set(["scan", "scanned", "img", "image", "doc", "document", "file", "new", "final", "copy", "photo", "camscanner",
+  "telegram", "whatsapp", "untitled", "download", "اسکن", "فایل", "جدید", "نسخه", "عکس", "کپی"]);
+export function weakFileName(name) {
+  return !tokensOf(String(name || "").replace(/\.[a-z0-9]{1,5}$/i, ""), false)
+    .some((t) => (t.match(/\p{L}/gu) || []).length >= 3 && !GENERIC.has(t.replace(/\d+$/, "")));
+}
+
+// ثبت یک فایل در ایندکس (تکراری بی‌اثره: UNIQUE(chat_id, message_id))
+export async function indexFile(env, f) {
+  const tokens = fileTokens(f);
+  const ins = await env.DB.prepare(
+    `INSERT OR IGNORE INTO group_files (source, chat_id, message_id, file_name, caption, file_key, date_utc, course, professor)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).bind(f.source, String(f.chat_id), f.message_id, f.file_name || "", String(f.caption || "").slice(0, 1000), f.file_key || "", f.date_utc || nowS(), f.course || "", f.professor || "").run();
+  if (!ins || !ins.meta || !ins.meta.changes) return false;
+  const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?")
+    .bind(String(f.chat_id), f.message_id).first();
+  if (!row) return false;
+  for (const t of tokens) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, row.id).run();
+  }
+  // همان فایل که دوباره (مثلاً بی‌کپشن) فرستاده شده: کلمه‌های نسخه‌های قبلی رو هم می‌گیره تا جدیدترین لینک پیدا بشه
+  if (f.file_key) {
+    const { results: prev } = await env.DB.prepare(
+      "SELECT id FROM group_files WHERE file_key = ? AND id < ? ORDER BY id DESC LIMIT 5"
+    ).bind(f.file_key, row.id).all();
+    for (const p of prev) {
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO group_file_tokens (token, file_id) SELECT token, ? FROM group_file_tokens WHERE file_id = ?"
+      ).bind(row.id, p.id).run();
+    }
+  }
+  return true;
+}
+
+// بولتن (برنامه/شماره کلاس دانشکده‌ها و ساختمان‌ها، بولتن معارف) جزوه نیست و ثبت نمی‌شه
+// لیست دروس ارائه‌شده/انتخاب واحد هم جزوه نیست (مگه اینکه «جزوه» یا «نمونه سوال» توش باشه)
+const BULLETIN = /بولتن|بلتن|bult[ae]n|bolt[ae]n|bulletin|برنامه کلاس|شماره کلاس/;
+const COURSE_LIST = /لیست دروس|دروس (عمومی|تخصصی|ارائه|ارایه|مهر|بهمن)|برنامه هفتگی|برنامه اولیه|انتخاب واحد/;
+export function isBulletin(fileName, caption) {
+  const t = normFa(`${fileName || ""} ${caption || ""}`);
+  if (BULLETIN.test(t)) return true;
+  return COURSE_LIST.test(t) && !/جزو|نمونه سوال/.test(t);
+}
+
+// پیام گروه با فایل → ثبت (در ساعت سکوت هم، چون فقط نوشتن در DB است و پیامی فرستاده نمی‌شه)
+export async function indexGroupMessage(env, msg) {
+  const doc = groupDocOf(msg);
+  if (!doc || isBulletin(doc.file_name, msg.caption)) return false;
+  const ok = await indexFile(env, {
+    source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
+    file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, date_utc: msg.date,
+  });
+  if (!ok || !needsLabel(doc.file_name, msg.caption)) return ok;
+  // فایل بی‌نشون: ۱) اگه جواب یه پیامه («جزوه ریاضی کسی داره؟») کلمه‌های همون پیام؛ ۲) وگرنه منتظر پیام بعدی فرستنده
+  const id = await fileIdOf(env, msg.chat.id, msg.message_id);
+  const r = msg.reply_to_message;
+  const replied = r && hintTokens(r.text || r.caption || "");
+  if (replied) return addFileLabel(env, id, replied, r.text || r.caption || "");
+  if (msg.from && !msg.from.is_bot) {
+    const now = msg.date || nowS();
+    await env.DB.prepare("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ? AND at_utc < ?")
+      .bind(String(msg.chat.id), msg.from.id, now - PENDING_SECS).run();
+    await env.DB.prepare("INSERT OR REPLACE INTO group_pending (chat_id, user_id, file_id, at_utc) VALUES (?, ?, ?, ?)")
+      .bind(String(msg.chat.id), msg.from.id, id, now).run();
+  }
+  return ok;
+}
+
+// ---- فایل‌های بی‌نشون (اسم نامفهوم و بدون کپشن معنی‌دار) ----
+const PENDING_SECS = 180; // پیام متنی تا ۳ دقیقه بعد از فایل
+const HINT_MAX_WORDS = 12;
+export const needsLabel = (fileName, caption) => weakFileName(fileName) && weakFileName(captionHead(caption));
+
+// متنی که می‌شه کپشن فایل حسابش کرد: پرسش جزوه (کلمه‌هاش) یا جمله‌ی کوتاه معنی‌دار؛ دستور و پیام بلند نه
+export function hintTokens(text) {
+  const t = String(text || "").trim();
+  if (!t || t.startsWith("/")) return null;
+  const req = parseJozveRequest(t);
+  if (req) return req.length ? req : null;
+  if (/[؟?]/.test(t) || normFa(t).split(" ").length > HINT_MAX_WORDS || weakFileName(t)) return null;
+  const toks = tokensOf(t).filter((w) => !HINT_FILLER.has(w));
+  return toks.length ? toks : null;
+}
+const HINT_FILLER = new Set(["اینم", "اینه", "اینو", "اینا", "اونم", "بفرما", "بفرمایید", "بیا", "بیاین", "فرستادم", "گذاشتم", "همینه", "ایناهاش", "بچها", "دوستان"]);
+
+async function fileIdOf(env, chatId, messageId) {
+  const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?").bind(String(chatId), messageId).first();
+  return row ? row.id : null;
+}
+
+// کلمه‌ها به فایل اضافه می‌شن و متن (اگه کپشن معنی‌دار نداشت) کپشنش می‌شه تا روی دکمه هم بیاد
+async function addFileLabel(env, fileId, tokens, text) {
+  if (!fileId || !tokens || !tokens.length) return false;
+  for (const t of tokens) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, fileId).run();
+  }
+  const row = await env.DB.prepare("SELECT caption FROM group_files WHERE id = ?").bind(fileId).first();
+  if (row && weakFileName(captionHead(row.caption))) {
+    const line = String(text || "").split("\n")[0].trim().slice(0, 200);
+    await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(line, fileId).run();
+  }
+  return true;
+}
+
+// پیام متنی گروه: اگه فرستنده‌ش تازه فایل بی‌نشون فرستاده، همین پیام نشون اون فایل(ها) می‌شه.
+// فقط اولین پیام متنی بعد از فایل حساب می‌شه (چه به درد بخوره چه نه)، تا گپ بعدی روی فایل نیفته.
+export async function attachPendingText(env, msg) {
+  if (!msg.from || msg.from.is_bot || !msg.text) return false;
+  const { results } = await env.DB.prepare(
+    "SELECT file_id, at_utc FROM group_pending WHERE chat_id = ? AND user_id = ? LIMIT 10"
+  ).bind(String(msg.chat.id), msg.from.id).all();
+  if (!results.length) return false;
+  await env.DB.prepare("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ?").bind(String(msg.chat.id), msg.from.id).run();
+  const now = msg.date || nowS();
+  const toks = hintTokens(msg.text);
+  if (!toks) return false;
+  let n = 0;
+  for (const r of results) if (now - r.at_utc <= PENDING_SECS && (await addFileLabel(env, r.file_id, toks, msg.text))) n += 1;
+  return n > 0;
+}
+
+// /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
+export async function handleTagCommand(env, msg, arg, isAdminUser) {
+  const r = msg.reply_to_message;
+  const doc = r && groupDocOf(r);
+  const allowed = isAdminUser || (r && r.from && msg.from && r.from.id === msg.from.id);
+  const toks = tokensOf(arg || "");
+  if (!doc || !allowed || !toks.length) {
+    if (doc && allowed) {
+      await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: "روی فایل ریپلای کن و بنویس: /tag درس استاد\nمثلاً: /tag ریاضی ۱ حسن زاده" });
+    }
+    return false;
+  }
+  let id = await fileIdOf(env, msg.chat.id, r.message_id);
+  if (!id) {
+    await indexFile(env, { source: "group", chat_id: msg.chat.id, message_id: r.message_id, file_name: doc.file_name, caption: r.caption || "", file_key: doc.file_key, date_utc: r.date || nowS() });
+    id = await fileIdOf(env, msg.chat.id, r.message_id);
+  }
+  if (!id) return false;
+  for (const t of toks) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, id).run();
+  }
+  // برچسب دستی همیشه کپشن دکمه می‌شه
+  await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(String(arg).trim().slice(0, 200), id).run();
+  await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
+  return true;
+}
+
+// جستجو: هر کلمه با پیشوند روی کلید اصلی؛ فایلی که همه‌ی کلمه‌ها (یا برای ۳+ کلمه، همه جز یکی) رو داره
+export async function searchFiles(env, terms) {
+  if (!terms.length) return [];
+  const score = new Map();
+  for (const t of terms) {
+    // عدد دقیق («ریاضی ۱» نباید به «11-24» تاریخ اسم فایل بخوره)؛ کلمه با پیشوند
+    const exact = /^\d+$/.test(t);
+    const { results } = await env.DB.prepare(
+      "SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?"
+    ).bind(t, exact ? `${t}\u0000` : `${t}\uffff`, PER_TERM).all();
+    for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
+  }
+  const need = terms.length <= 2 ? terms.length : terms.length - 1;
+  const ids = [...score.entries()].filter(([, n]) => n >= need)
+    .sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, 20).map(([id]) => id);
+  if (!ids.length) return [];
+  const { results } = await env.DB.prepare(
+    `SELECT id, source, chat_id, message_id, file_name, caption, file_key, course, professor FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
+  ).bind(...ids).all();
+  const byId = new Map(results.map((r) => [r.id, r]));
+  // هم‌امتیازها: اول اونی که کلمه‌ها توی اسم فایل/درس/استاد خودشه، نه فقط کپشن
+  const scoreOf = new Map(ids.map((id) => [id, score.get(id)]));
+  const nameHits = (r) => { const n = normFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`); return terms.filter((t) => n.includes(t)).length; };
+  const hits = new Map(results.map((r) => [r.id, nameHits(r)]));
+  ids.sort((a, b) => scoreOf.get(b) - scoreOf.get(a) || (hits.get(b) || 0) - (hits.get(a) || 0) || b - a);
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    const r = byId.get(id);
+    if (!r) continue;
+    const key = r.file_key || normFa(r.file_name) || `m${r.id}`;
+    if (seen.has(key)) continue; // یک فایل که چند بار فرستاده شده فقط یک بار (جدیدترین)
+    seen.add(key);
+    out.push(r);
+    if (out.length >= MAX_RESULTS) break;
+  }
+  return out;
+}
+
+// لینک پست: سوپرگروه خصوصی (فقط اعضا) یا کانال عمومی جزوه
+export function fileLink(env, r) {
+  if (r.source === "channel") {
+    const u = env.JOZVE_PUBLIC_USERNAME || "";
+    return u ? `https://t.me/${u}/${r.message_id}` : null;
+  }
+  const s = String(r.chat_id);
+  return s.startsWith("-100") ? `https://t.me/c/${s.slice(4)}/${r.message_id}` : null;
+}
+
+function labelOf(r, i) {
+  const named = [r.course, r.professor].filter(Boolean).join(" — ");
+  // اسم فایل نامفهوم (CamScanner…، 1_978….pdf) ولی کپشن داره: خط اول کپشن
+  const captionLine = String(r.caption || "").split("\n")[0].trim();
+  const base = named || (captionLine && weakFileName(r.file_name) ? captionLine : r.file_name) || String(r.caption || "").split("\n")[0] || `فایل ${i + 1}`;
+  return Array.from(base).slice(0, 60).join("");
+}
+
+// پرسش جزوه در گروه: فقط وقتی چیزی پیدا بشه ریپلای می‌کنه
+export async function answerJozveRequest(env, msg, terms) {
+  if (!terms || !terms.length) return false;
+  const found = await searchFiles(env, terms);
+  if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
+  const rows = found
+    .map((r, i) => ({ r, i, url: fileLink(env, r) }))
+    .filter((x) => x.url)
+    .map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
+  if (!rows.length) return false;
+  await tg(env, "sendMessage", {
+    chat_id: msg.chat.id, reply_to_message_id: msg.message_id, disable_web_page_preview: true,
+    text: "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:",
+    reply_markup: { inline_keyboard: rows },
+  });
+  return true;
+}
+
+// ثبت فایل‌های کانال جزوه در همین ایندکس (از handleJozvePost و /jozve_reindex)
+export async function indexChannelFile(env, row, kindLabel) {
+  return indexFile(env, {
+    source: "channel", chat_id: env.JOZVE_CHANNEL, message_id: row.channel_msg_id,
+    file_name: row.file_name || "", caption: [kindLabel, row.course, row.professor, row.title].filter(Boolean).join(" "),
+    file_key: "", date_utc: row.created_utc || nowS(),
+  });
+}
+
+// بازسازی ایندکس کانال (جدول‌های کوچک و محدود جزوه و نمونه‌سوال؛ فقط مالک)
+export async function reindexChannel(env) {
+  let n = 0;
+  for (const [table, label] of [["jozve_files", "جزوه"], ["exam_files", "نمونه سوال"]]) {
+    const { results } = await env.DB.prepare(
+      `SELECT course, professor, title, file_name, channel_msg_id, created_utc FROM ${table}`
+    ).all();
+    for (const r of results) if (await indexChannelFile(env, r, label)) n += 1;
+  }
+  return n;
+}
+
+// ---- روشن/خاموش جواب‌دادن ربات به درخواست جزوه در گروه (فقط مالک) ----
+// خاموش: نه جواب «کسی داره؟»، نه /tag، نه برچسب از پیام بعدی. ثبت بی‌صدای فایل‌ها ادامه داره تا موقع روشن‌شدن ایندکس کامل باشه.
+export async function jozveBotOn(env) {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key = 'jozve_group_on'").first();
+  return !row || String(row.value) !== "0";
+}
+async function setJozveBot(env, on) {
+  await env.DB.prepare("INSERT INTO settings (key, value) VALUES ('jozve_group_on', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .bind(on ? "1" : "0").run();
+}
+function jozveBotPanel(on) {
+  return {
+    text: on ? "📚 ربات جزوه‌ی گروه: روشن ✅\nبه «جزوه‌ی … کسی داره؟» جواب می‌ده." : "📚 ربات جزوه‌ی گروه: خاموش ⛔️\nجواب نمی‌ده؛ فایل‌های تازه بی‌صدا ثبت می‌شن.",
+    reply_markup: { inline_keyboard: [[{ text: on ? "خاموش کن" : "روشن کن", callback_data: on ? "jt:0" : "jt:1" }]] },
+  };
+}
+// /jozve_bot [on|off] — فقط مالک
+export async function jozveBotCommand(env, chatId, isOwnerUser, arg) {
+  if (!isOwnerUser) return;
+  const a = String(arg || "").trim().toLowerCase();
+  if (a === "on" || a === "off") await setJozveBot(env, a === "on");
+  return tg(env, "sendMessage", { chat_id: chatId, ...jozveBotPanel(await jozveBotOn(env)) });
+}
+export async function handleJozveBotCallback(env, cq, isOwnerUser) {
+  if (!isOwnerUser) return tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: "فقط مالک" });
+  const on = cq.data === "jt:1";
+  await setJozveBot(env, on);
+  await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: on ? "روشن شد" : "خاموش شد" });
+  return tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, ...jozveBotPanel(on) });
+}

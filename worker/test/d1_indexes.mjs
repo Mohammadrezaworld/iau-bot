@@ -17,4 +17,22 @@ const ex = plan("SELECT id FROM scrape_batches WHERE state = 'pending' AND expir
 ok("expireBatches uses scrape_batches_state_expires", ex.includes("scrape_batches_state_expires") && !ex.includes("SCAN"));
 const cnt = plan("SELECT COUNT(*) AS n FROM scrape_runs WHERE source = ? AND channel = ?", "bale", "x");
 ok("ingest first-run COUNT uses scrape_runs_source_channel", cnt.includes("scrape_runs_source_channel") && !cnt.includes("SCAN"));
+// جزوه‌های گروه: هر پرسش و هر ثبت فایل
+const tok = plan("SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?", "a", "a\uffff", 200);
+ok("jozve search prefix uses group_file_tokens primary key", tok.includes("PRIMARY KEY") && !tok.includes("SCAN"));
+const gid = plan("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?", "-1", 1);
+ok("group file lookup uses its unique index", gid.includes("INDEX") && !gid.includes("SCAN"));
+const gin = plan("SELECT id, source, chat_id, message_id, file_name, caption, file_key FROM group_files WHERE id IN (?,?,?)", 1, 2, 3);
+ok("search results fetch uses group_files primary key", gin.includes("PRIMARY KEY") && !gin.includes("SCAN"));
+const gkey = plan("SELECT id FROM group_files WHERE file_key = ? AND id < ? ORDER BY id DESC LIMIT 5", "k", 9);
+ok("re-posted file lookup uses group_files_key", gkey.includes("group_files_key") && !gkey.includes("SCAN"));
+const gcp = plan("SELECT token, ? FROM group_file_tokens WHERE file_id = ?", 1, 2);
+ok("token copy uses group_file_tokens_file", gcp.includes("group_file_tokens_file") && !gcp.includes("SCAN"));
+// فایل‌های بی‌نشون: هر پیام متنی گروه یه بار این جدول رو می‌خونه
+const gp1 = plan("SELECT file_id, at_utc FROM group_pending WHERE chat_id = ? AND user_id = ? LIMIT 10", "-1", 5);
+ok("pending lookup uses group_pending primary key", gp1.includes("PRIMARY KEY") && !gp1.includes("SCAN"));
+const gp2 = plan("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ? AND at_utc < ?", "-1", 5, 1);
+ok("pending cleanup uses group_pending primary key", gp2.includes("PRIMARY KEY") && !gp2.includes("SCAN"));
+const gp3 = plan("SELECT caption FROM group_files WHERE id = ?", 1);
+ok("file caption read uses group_files primary key", gp3.includes("PRIMARY KEY") && !gp3.includes("SCAN") || gp3.includes("INTEGER PRIMARY KEY"));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

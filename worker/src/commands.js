@@ -6,6 +6,7 @@ import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
 import { tg } from "./telegram.js";
+import { jozveBotCommand } from "./group_files.js";
 import { faDate } from "./calendar.js";
 import { handleManage, publicContacts, publicResources, publicEvents, MANAGE_HELP } from "./manage.js";
 import { handleMetroDocument, metroInfoText, handleMetroCommand } from "./metro.js";
@@ -114,6 +115,7 @@ const HELP = [
   "/keyword_add متن — افزودن کلمه‌ی کلیدی",
   "/keyword_remove [متن] — حذف کلمه‌ی کلیدی (بدون متن: لیست با دکمه)",
   "/jozve_list — تعداد جزوه‌ها به تفکیک درس و استاد",
+  "/jozve_bot — روشن/خاموش جواب ربات به درخواست جزوه در گروه (فقط مالک)",
   "/jozve_remove — حذف فایل از فهرست جزوه‌ها (با دکمه)",
   "/jozve_category — فهرست دسته‌ی درس‌ها؛ تعیین: /jozve_category درس | دسته",
   "جزوه: فایل رو توی کانال خصوصی جزوه‌ها بفرست، با کپشن: درس | استاد | عنوان",
@@ -204,6 +206,8 @@ export async function handleAdminMessage(env, message) {
     }
     case "/scrape_log":
       return sendMessage(env, chatId, await scrapeLogText(env));
+    case "/jozve_bot":
+      return jozveBotCommand(env, chatId, await isOwner(env, userId), arg);
     case "/jozve_list":
       return sendMessage(env, chatId, await jozveListText(env));
     case "/jozve_remove":

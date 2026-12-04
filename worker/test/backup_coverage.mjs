@@ -7,6 +7,7 @@ const { BACKUP_TABLES, buildBackup } = await import(WORKER + "src/admin.js");
 
 // جدول‌های موقت یا کش که عمداً در پشتیبان نیستند (هر کدام با دلیل)
 const EXCLUDED = {
+  group_pending: "موقت (حداکثر ۳ دقیقه)؛ فایل‌های بی‌نشون منتظر پیام بعدی فرستنده",
   update_queue: "صف موقت webhook",
   effects: "وضعیت اثر موقت؛ نتیجه‌ی ماندگار در posts/effects قابل بازسازی نیست و با صف پاک می‌شود",
   processed_updates: "شناسه‌ی موقت update",
