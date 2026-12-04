@@ -24,7 +24,7 @@ const STOP_WORDS = new Set([
   "استاد", "درس", "دکتر", "مهندس", "لطفا", "ممنون", "مرسی", "سلام", "دوستان", "بچه", "عزیزان", "همگی", "سپاس",
   "کی", "اگه", "اگر", "یه", "یک", "رو", "را", "از", "با", "برای", "واسه", "این", "اون", "ان", "هم", "و", "یا", "که",
   "به", "در", "تو", "توی", "کجا", "پیدا", "کنم", "کنید", "کنه", "کنین", "من", "ما", "شما", "مال", "اینجا", "گروه",
-  "جلسه", "ترم", "خب", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
+  "جلسه", "ترم", "خب", "امتحان", "امتحانات", "پایانترم", "میانترم", "پایان", "میان", "میانترمی", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
 ]);
 
 // یکسان‌سازی فارسی/عربی، ارقام، نیم‌فاصله و علائم
@@ -60,7 +60,48 @@ const ALIASES = [
   ["os|operating system|operating systems", "سیستم عامل"],
   ["ds|data structure|data structures|ساختمان داده ها|ساختمان دادها|داده ساختارها|داده ساختار ها|داده ساختار|ساختارهای داده|ساختار های داده|ساختار داده ها|ساختار داده", "ساختمان داده"],
   ["db|database|databases|دیتابیس|دیتا بیس", "پایگاه داده"],
-  ["ai|artificial intelligence", "هوش مصنوعی"],
+  ["ai|artificial intelligence|مبانی هوش مصنوعی", "هوش مصنوعی"],
+  // نام‌های رسمی سرفصل مهندسی کامپیوتر (وزارت علوم، ۱۴۰۳) و اسم‌های خودمونی‌شون
+  // چارت‌های قدیمی (ورودی ۹۶ به بعد، نرم‌افزار و IT) و دروس عمومی
+  ["ریزپردازنده و زبان اسمبلی|ریز پردازنده و زبان اسمبلی|ریزپردازنده و اسمبلی|زبان ماشین و اسمبلی|زبان ماشین|اسمبلی|میکرو", "ریزپردازنده"],
+  ["هوش مصنوعی و سیستم های خبره|هوش مصنوعی و سیستم خبره", "هوش مصنوعی"],
+  ["اصول طراحی کامپایلر|اصول کامپایلر", "کامپایلر"],
+  ["سیگنال ها و سیستم ها|سیگنال و سیستم|سیگنال سیستم", "سیگنال"],
+  ["مدارهای واسط|مدار های واسط|مدار واسط|interface", "مدار واسط"],
+  ["طراحی شی گرای سیستم ها|طراحی شی گرا|شی گرا|oop", "شی گرا"],
+  ["مدارهای مجتمع پرتراکم|مدار های مجتمع پرتراکم|vlsi", "پرتراکم"],
+  ["زبان انگلیسی عمومی|زبان انگلیسی|انگلیسی عمومی", "زبان عمومی"],
+  ["زبان و ادبیات فارسی|ادبیات فارسی|فارسی عمومی", "زبان فارسی"],
+  ["تاریخ فرهنگ و تمدن اسلامی|تاریخ و تمدن اسلامی|تاریخ تمدن اسلامی|تاریخ تمدن", "تاریخ تمدن"],
+  ["اندیشه اسلامی ۱|اندیشه اسلامی 1|اندیشه ۱", "اندیشه 1"],
+  ["اندیشه اسلامی ۲|اندیشه اسلامی 2|اندیشه ۲", "اندیشه 2"],
+  ["انقلاب اسلامی ایران|انقلاب اسلامی", "انقلاب"],
+  ["دانش خانواده و جمعیت|دانش خانواده|خانواده و جمعیت", "دانش خانواده"],
+  ["تفسیر موضوعی نهج البلاغه|نهج البلاغه", "نهج البلاغه"],
+  ["تربیت بدنی ۱|تربیت بدنی 1|ورزش ۱|ورزش 1", "تربیت بدنی 1"],
+  ["تربیت بدنی ۲|تربیت بدنی 2|ورزش ۲|ورزش 2", "تربیت بدنی 2"],
+  ["مبانی کامپیوتر و برنامه سازی|مبانی کامپیوتر و برنامه نویسی|مبانی برنامه سازی|مبانی برنامه نویسی|مبانی کامپیوتر|fundamentals of programming", "مبانی کامپیوتر"],
+  ["advanced programming|برنامه سازی پیشرفته|برنامه نویسی پیشرفته", "برنامه سازی پیشرفته"],
+  ["برنامه نویسی", "برنامه سازی"],
+  ["مدارهای الکتریکی و الکترونیکی|مدار های الکتریکی و الکترونیکی|مدار الکتریکی و الکترونیکی|مدارهای الکتریکی|مدار های الکتریکی|electric circuits", "مدار الکتریکی"],
+  ["مدارهای منطقی|مدار های منطقی", "مدار منطقی"],
+  ["طراحی کامپیوتری سیستم های دیجیتال|طراحی سیستم های دیجیتال|سیستم های دیجیتال|سیستم دیجیتال|digital systems|digital design", "طراحی سیستم دیجیتال"],
+  ["سیستم های نهفته و بی درنگ|سیستم های نهفته|سیستم نهفته|نهفته و بی درنگ|embedded systems|embedded", "سیستم نهفته"],
+  ["شبکه های کامپیوتری|شبکه کامپیوتری|computer networks", "شبکه"],
+  ["امنیت سیستم های کامپیوتری|امنیت شبکه|security", "امنیت"],
+  ["تحلیل و طراحی نرم افزار|تحلیل و طراحی سیستم ها|تحلیل و طراحی سیستم|تحلیل سیستم", "تحلیل طراحی نرم افزار"],
+  ["software engineering", "مهندسی نرم افزار"],
+  ["روش پژوهش و ارائه|روش پژوهش و ارایه|روش تحقیق", "روش پژوهش"],
+  ["زبان تخصصی کامپیوتر", "زبان تخصصی"],
+  ["طراحی پایگاه داده ها|طراحی پایگاه داده|پایگاه داده ها|پایگاه دادها", "پایگاه داده"],
+  ["طراحی زبان های برنامه سازی|طراحی زبانهای برنامه سازی|اصول طراحی زبان", "طراحی زبان"],
+  ["طراحی کامپایلرها|طراحی کامپایلر|compilers|compiler", "کامپایلر"],
+  ["داده کاوی|دیتا ماینینگ|دیتاماینینگ|data mining", "داده کاوی"],
+  ["روش های عددی|numerical", "محاسبات عددی"],
+  ["linear algebra", "جبر خطی"],
+  ["information retrieval", "بازیابی اطلاعات"],
+  ["شبیه سازی کامپیوتری", "شبیه سازی"],
+  ["آمار و احتمال مهندسی|آمار و احتمال|احتمال و آمار|آمار احتمال|statistics|probability|amar", "آمار"],
   ["ریاضیات گسسته|ریاضی گسسته|ساختمان های گسسته|ساختمانهای گسسته|ساختمان گسسته|discrete|discrete math", "گسسته"],
   ["نظریه زبان ها و ماشین|نظریه زبانها و ماشین|نظریه زبان و ماشین|نظریه زبان ها|نظریه زبانها|اتوماتا|automata|toc", "نظریه زبان"],
   ["differential equations", "معادلات دیفرانسیل"],
@@ -69,17 +110,21 @@ const ALIASES = [
   ["ریز پردازنده|میکروپروسسور|microprocessor|micro", "ریزپردازنده"],
   ["logic circuit|logic circuits|digital logic", "مدار منطقی"],
   ["algorithm|algorithms|algo", "الگوریتم"],
-  ["advanced programming", "برنامه نویسی پیشرفته"],
   ["signal|signals", "سیگنال"],
   ["network|networks|networking", "شبکه"],
-  ["statistics|probability", "آمار"],
-  ["physics", "فیزیک"],
+  ["physics|physic|fizik|فیزیک عمومی", "فیزیک"],
+  ["riazi|riyazi|ریاضی عمومی", "ریاضی"],
+  ["zaban", "زبان"],
   ["electronic|electronics", "الکترونیک"],
-  ["assembly", "اسمبلی"],
+  ["assembly", "ریزپردازنده"],
   ["python", "پایتون"],
 ].map(([from, to]) => [new RegExp(`(?<= )(?:${from.split("|").map((a) => normFa(a)).join("|")})(?: ?(\\d))?(?= )`, "g"), normFa(to)]);
+// «آز فیزیک» (با مد) = آزمایشگاه؛ «از» بی‌مد حرف اضافه‌ست و دست نمی‌خوره
+const LAB_SHORT = /آز(?=[\s\u200c._-]*(فیزیک|شیمی|مدار|الکترونیک|ریز|معماری|سیستم|شبکه|پایگاه|منطق|کامپیوتر|زبان|سیگنال|سخت|نرم|کنترل))/g;
 export function canonFa(text) {
-  let t = ` ${normFa(text)} `;
+  let t = ` ${normFa(String(text || "").replace(LAB_SHORT, "آزمایشگاه "))} `;
+  // «فیزیک2» → «فیزیک 2»
+  t = t.replace(/(?<= )([\u0600-\u06FF]{2,})(\d)(?= )/g, "$1 $2");
   for (const [re, to] of ALIASES) t = t.replace(re, (_, d) => (d ? `${to} ${d}` : to));
   return t.trim();
 }
@@ -286,8 +331,41 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   return true;
 }
 
-// جستجو: هر کلمه با پیشوند روی کلید اصلی؛ فایلی که همه‌ی کلمه‌ها (یا برای ۳+ کلمه، همه جز یکی) رو داره
-export async function searchFiles(env, terms) {
+// نوع درخواست از متن پرسش: «نمونه سوال/امتحان/پایانترم» = exam، وگرنه jozve
+export function requestKind(text) {
+  const t = normFa(text);
+  return /نمونه سوال|سوالات|سوالای|امتحان|پایان ?ترم|میان ?ترم|final|midterm/.test(t) ? "exam" : "jozve";
+}
+
+// نوع فایل از اسم و کپشن (برای رتبه‌بندی، نه فیلتر): جزوه، نمونه‌سوال، آزمایشگاه، کتاب، پاسخنامه/آزمونک
+const KIND_RE = {
+  jozve: /جزو|jozve|jozveh|خلاصه|اسلاید|slide|lecture|note|فصل|جلسه/,
+  exam: /نمونه سوال|سوالات|سوال|امتحان|پایان ?ترم|میان ?ترم|final|midterm|mid term|exam|ازمون(?!ک)/,
+  lab: /ازمایشگاه|ازمایش|گزارش کار|دستور کار|\blab\b|laboratory/,
+  book: /کتاب|جلد|هالیدی|halliday|مرجع|\bbook|edition|ویرایش|ترجمه/,
+  chart: /چارت|chart|سرفصل|تقویم|شهریه|برنامه درسی|برنامه ازمایشگاه|برنامه امتحان/,
+  answer: /پاسخنامه|پاسخ|جواب|ازمونک|solution|quiz|کاربرگ/,
+};
+export function fileKinds(r) {
+  const t = canonFa(`${r.file_name || ""} ${captionHead(r.caption)}`);
+  return new Set(Object.keys(KIND_RE).filter((k) => KIND_RE[k].test(t)));
+}
+// امتیاز نوع: چیزی که خواسته شده بالا، چیزی که خواسته نشده (آز، کتاب، پاسخ آزمونک) پایین
+function kindScore(kinds, kind, terms) {
+  const asked = (re) => terms.some((t) => re.test(t));
+  let s = 0;
+  if (kind === "exam") s += kinds.has("exam") ? 6 : kinds.has("jozve") ? 1 : 0;
+  else s += kinds.has("jozve") ? 4 : kinds.has("exam") ? -2 : 0;
+  if (kinds.has("lab") && !asked(/^(ازمایش|گزارش|دستور)/)) s -= 8;
+  if (kinds.has("book") && !asked(/^(کتاب|جلد)/)) s -= 3;
+  if (kinds.has("chart") && !asked(/^(چارت|chart|سرفصل)/)) s -= 8;
+  if (kinds.has("answer") && !asked(/^(پاسخ|جواب|ازمونک|کاربرگ)/)) s -= 4;
+  return s;
+}
+
+// جستجو: هر کلمه با پیشوند روی کلید اصلی. اول فقط فایل‌هایی که همه‌ی کلمه‌ها رو دارن؛
+// اگه هیچی نبود و ۳+ کلمه بود، همه جز یکی. بعد رتبه: نوع فایل، کلمه توی اسم، جدیدتر.
+export async function searchFiles(env, terms, kind = "jozve") {
   if (!terms.length) return [];
   const score = new Map();
   for (const t of terms) {
@@ -298,27 +376,36 @@ export async function searchFiles(env, terms) {
     ).bind(t, exact ? `${t}\u0000` : `${t}\uffff`, PER_TERM).all();
     for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
   }
-  const need = terms.length <= 2 ? terms.length : terms.length - 1;
-  const ids = [...score.entries()].filter(([, n]) => n >= need)
-    .sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, 20).map(([id]) => id);
+  let ids = [...score.entries()].filter(([, n]) => n >= terms.length).map(([id]) => id);
+  if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([, n]) => n >= terms.length - 1).map(([id]) => id);
+  ids = ids.sort((a, b) => score.get(b) - score.get(a) || b - a).slice(0, 40);
   if (!ids.length) return [];
   const { results } = await env.DB.prepare(
     `SELECT id, source, chat_id, message_id, file_name, caption, file_key, course, professor FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
   ).bind(...ids).all();
-  const byId = new Map(results.map((r) => [r.id, r]));
-  // هم‌امتیازها: اول اونی که کلمه‌ها توی اسم فایل/درس/استاد خودشه، نه فقط کپشن
-  const scoreOf = new Map(ids.map((id) => [id, score.get(id)]));
-  const nameHits = (r) => { const n = normFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`); return terms.filter((t) => n.includes(t)).length; };
-  const hits = new Map(results.map((r) => [r.id, nameHits(r)]));
-  ids.sort((a, b) => scoreOf.get(b) - scoreOf.get(a) || (hits.get(b) || 0) - (hits.get(a) || 0) || b - a);
+  const nameHits = (r) => { const n = ` ${canonFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`)} `; return terms.filter((t) => n.includes(` ${t}`)).length; };
+  // چارت/سرفصل و فایل آزمایشگاه وقتی خواسته نشده اصلاً نمیان (آز فیزیک درس جداست، چارت جزوه نیست)
+  const unasked = (re) => !terms.some((t) => re.test(t));
+  for (let i = results.length - 1; i >= 0; i--) {
+    const k = fileKinds(results[i]);
+    const labAsked = !unasked(/^(ازمایش|گزارش|دستور)/);
+    // آز خواسته شده ولی فایل آز نیست (جزوه‌ی خود درس) → نه؛ آز درس جداست
+    if ((k.has("chart") && unasked(/^(چارت|chart|سرفصل)/)) || (k.has("lab") !== labAsked)) results.splice(i, 1);
+  }
+  const rank = new Map(results.map((r) => [r.id, score.get(r.id) * 20 + kindScore(fileKinds(r), kind, terms) + nameHits(r) * 2]));
+  // همان فایل (file_key یکی) که چند بار فرستاده شده: بهترین امتیاز نسخه‌ها، ولی لینک جدیدترین
+  const best = new Map();
+  for (const r of results) if (r.file_key) best.set(r.file_key, Math.max(best.get(r.file_key) ?? -1e9, rank.get(r.id)));
+  for (const r of results) if (r.file_key) rank.set(r.id, best.get(r.file_key));
+  results.sort((a, b) => rank.get(b.id) - rank.get(a.id) || b.id - a.id);
   const seen = new Set();
   const out = [];
-  for (const id of ids) {
-    const r = byId.get(id);
-    if (!r) continue;
-    const key = r.file_key || normFa(r.file_name) || `m${r.id}`;
-    if (seen.has(key)) continue; // یک فایل که چند بار فرستاده شده فقط یک بار (جدیدترین)
-    seen.add(key);
+  for (const r of results) {
+    // یک فایل که چند بار فرستاده شده (همان file_key یا همان اسم و کپشن) فقط یک بار، جدیدترین
+    // همان اسم دکمه هم تکراری حساب می‌شه (دو دکمه‌ی هم‌اسم برای کاربر یکی‌ان)
+    const keys = [r.file_key, `n:${normFa(r.file_name)}|${normFa(captionHead(r.caption))}`, `l:${normFa(labelOf(r, 0))}`].filter(Boolean);
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k));
     out.push(r);
     if (out.length >= MAX_RESULTS) break;
   }
@@ -346,7 +433,7 @@ function labelOf(r, i) {
 // پرسش جزوه در گروه: فقط وقتی چیزی پیدا بشه ریپلای می‌کنه
 export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
-  const found = await searchFiles(env, terms);
+  const found = await searchFiles(env, terms, requestKind(msg.text || msg.caption || ""));
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))

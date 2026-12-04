@@ -5,6 +5,8 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath as __ftp } from "node:url";
+// ساعت ثابت: ۱۲ ظهر تهران (تست ساعت سکوت «11-13» به ساعت اجرای تست وابسته نباشه)
+const _now = Date.UTC(2026, 11, 3, 8, 30, 0); Date.now = () => _now;
 const WORKER = __ftp(new URL("..", import.meta.url));
 const worker = (await import(WORKER + "src/index.js")).default;
 const { webhookSecret } = await import(WORKER + "src/telegram.js");
@@ -282,5 +284,45 @@ ok("on again: replies to the request", jozveSetting() === "1" && replies().lengt
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
+
+// ۱۳. رتبه‌بندی دقیق (DB جدا): فیزیک عمومی ۲ = فیزیک ۲، آز درس جدا، چارت جزوه نیست، نمونه‌سوال برای «نمونه سوال»، دکمه‌ی هم‌اسم یکی
+{
+  const r2 = new DatabaseSync(":memory:"); r2.exec(schema);
+  const w2 = (sql) => { const make = (a) => ({ first: async () => r2.prepare(sql).get(...a) ?? null, all: async () => ({ results: r2.prepare(sql).all(...a) }), run: async () => { const r = r2.prepare(sql).run(...a); return { meta: { changes: Number(r.changes) } }; } }); return { ...make([]), bind: (...a) => make(a) }; };
+  const e2 = { DB: { prepare: w2 } };
+  let m = 100;
+  const add = (file_name, caption = "", file_key = "") => G.indexFile(e2, { source: "group", chat_id: "-100777", message_id: ++m, file_name, caption, file_key: file_key || `k${m}`, date_utc: 1 });
+  await add("گزارش کار آزمایشگاه فیزیک 2.docx");
+  await add("فیزیک هالیدی-جلد 2.pdf");
+  await add("physics2.pdf", "جزوه فیزیک ۲- طالب زاده");
+  await add("دستور کار آز فیزیک۲ .pdf");
+  await add("Software-Chart.pdf", "چارت مهندسی نرم افزار");
+  await add("DS.pdf", "جزوه ساختمان داده استاد جباری");
+  await add("DS-Final.pdf", "جزوه ساختمان داده استاد جباری");
+  await add("نمونه سوال ساختمان داده.pdf");
+  const names = async (q) => (await G.searchFiles(e2, G.parseJozveRequest(q), G.requestKind(q))).map((r) => r.file_name);
+  const f2 = await names("جزوه فیزیک ۲ کسی داره؟");
+  ok("فیزیک ۲: lecture notes first, no lab files", f2[0] === "physics2.pdf" && !f2.some((n) => /آز|آزمایشگاه/.test(n)));
+  ok("فیزیک عمومی ۲ is the same course as فیزیک ۲", eq(await names("جزوه فیزیک عمومی ۲ کسی داره؟"), f2));
+  const lab = await names("جزوه آز فیزیک ۲ کسی داره؟");
+  ok("آز فیزیک ۲ finds only the lab files", lab.length === 2 && lab.every((n) => /آز|آزمایشگاه/.test(n)));
+  ok("آزمایشگاه فیزیک ۲ is the same as آز", eq((await names("جزوه آزمایشگاه فیزیک ۲ کسی داره؟")).sort(), lab.slice().sort()));
+  ok("آز ساختمان داده with no lab file → nothing (not the course notes)", (await names("جزوه آز سیستم عامل کسی داره؟")).length === 0 && (await names("جزوه آزمایشگاه ساختمان داده کسی داره؟")).length === 0);
+  await add("برنامه_آزمایشگاه‌ها_نرم_افزار_مهر.pdf");
+  ok("a lab timetable is not a lab jozve", (await names("جزوه آزمایشگاه مهندسی نرم افزار کسی داره؟")).length === 0);
+  ok("از without madda is a preposition, not a lab", eq(G.parseJozveRequest("کسی جزوه از فیزیک ۲ داره؟"), ["فیزیک", "2"]));
+  ok("a course chart is not a jozve", (await names("جزوه مهندسی نرم افزار کسی داره؟")).length === 0);
+  const ds = await names("جزوه ساختمان داده کسی داره؟");
+  ok("same button label shown once, notes before exam samples", ds.length === 2 && ds[1] === "نمونه سوال ساختمان داده.pdf");
+  ok("نمونه سوال puts exam samples first", (await names("نمونه سوال ساختمان داده کسی داره؟"))[0] === "نمونه سوال ساختمان داده.pdf");
+  ok("مدارهای واسط / ریزپردازنده و زبان اسمبلی / سیگنال‌ها و سیستم‌ها canonical", eq(G.tokensOf("ریزپردازنده و زبان اسمبلی"), G.tokensOf("میکرو")) && eq(G.tokensOf("سیگنال‌ها و سیستم‌ها"), ["سیگنال"]) && eq(G.tokensOf("هوش مصنوعی و سیستم‌های خبره"), G.tokensOf("AI")));
+  ok("official curriculum names match everyday names", [
+    ["برنامه‌سازی پیشرفته", "برنامه نویسی پیشرفته"], ["مدارهای الکتریکی و الکترونیکی", "مدار الکتریکی"],
+    ["داده‌کاوی", "data mining"], ["شبکه‌های کامپیوتری", "شبکه"], ["طراحی سیستم‌های دیجیتال", "سیستم دیجیتال"],
+    ["آمار و احتمال مهندسی", "آمار"], ["مبانی کامپیوتر و برنامه‌سازی", "مبانی برنامه نویسی"],
+  ].every(([x, y]) => eq(G.tokensOf(x), G.tokensOf(y))));
+  ok("آز سخت افزار is the hardware lab", eq(G.parseJozveRequest("جزوه آز سخت افزار کسی داره؟"), ["ازمایشگاه", "سخت", "افزار"]));
+  ok("riazi1 / fizik2 file names map to the Persian course", eq(G.tokensOf("riazi1 fizik2"), ["ریاضی", "1", "فیزیک", "2"]));
+}
 
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);
