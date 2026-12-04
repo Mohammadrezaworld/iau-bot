@@ -305,6 +305,8 @@ export async function attachPendingText(env, msg) {
   return n > 0;
 }
 
+export const TAG_ACK_TTL = 600;
+
 // /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
 export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const r = msg.reply_to_message;
@@ -328,7 +330,13 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   }
   // برچسب دستی همیشه کپشن دکمه می‌شه
   await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(String(arg).trim().slice(0, 200), id).run();
-  await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
+  const ack = await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
+  // پیام «ثبت شد» موقته: کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
+  if (ack && ack.message_id) {
+    await env.DB.prepare(
+      "INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc"
+    ).bind(msg.chat.id, ack.message_id, nowS() + TAG_ACK_TTL).run();
+  }
   return true;
 }
 

@@ -249,6 +249,12 @@ sent.length = 0;
 await hook({ message: { message_id: 5010, date: 1100, chat: GROUP, from: { id: 405 }, text: "/tag ریاضی ۱ حسن زاده", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
 ok("/tag by the file's sender adds words and label", tokensFor(5009).includes("حسن") && capOf(5009) === "ریاضی ۱ حسن زاده" && replies().some((r) => r.reply_to_message_id === 5009));
 ok("/tag message is deleted", sent.some((x) => x.m === "deleteMessage" && x.message_id === 5010));
+{
+  const ackMsg = [...sent].reverse().find((x) => x.m === "sendMessage" && x.reply_to_message_id === 5009 && String(x.text).startsWith("🏷"));
+  const row = raw.prepare("SELECT delete_at_utc AS d FROM metro_messages WHERE chat_id = -100555").all();
+  const now = Math.floor(Date.now() / 1000);
+  ok("«ثبت شد» is queued for deletion in ~10 minutes", !!ackMsg && row.length === 1 && row[0].d >= now + 590 && row[0].d <= now + 610);
+}
 sent.length = 0;
 await hook({ message: { message_id: 5011, date: 1200, chat: GROUP, from: { id: 499 }, text: "/tag تقلب", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
 ok("/tag by someone else (not admin) is ignored", !tokensFor(5009).includes("تقلب") && replies().length === 0);
