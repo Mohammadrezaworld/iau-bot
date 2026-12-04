@@ -338,16 +338,17 @@ export async function attachPendingText(env, msg) {
   return n > 0;
 }
 
-export const TAG_ACK_TTL = 600;
+export const TAG_ACK_TTL = 300; // «ثبت شد» / «حذف شد»: ۵ دقیقه
+export const TAG_HELP_TTL = 600; // راهنما: ۱۰ دقیقه (باید خونده بشه)
 export const TAG_HELP = "📎 برای ثبت این فایل، اسم درس (و اگه می‌دونی استاد) رو بعد از /tag بنویس:\n/tag ریاضی ۱ حسن زاده\n\n✏️ اشتباه شد؟ دوباره /tag بزن، جای قبلی رو می‌گیره.\n🗑 برای حذف از جزوه‌ها: /untag\n\n(این پیام ۱۰ دقیقه دیگه پاک می‌شه)";
 
 // پیام موقت ربات (ثبت شد / حذف شد): کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
-async function tempAck(env, chatId, replyTo, text) {
+async function tempAck(env, chatId, replyTo, text, ttl = TAG_ACK_TTL) {
   const ack = await tg(env, "sendMessage", { chat_id: chatId, reply_to_message_id: replyTo, disable_notification: true, text });
   if (ack && ack.message_id) {
     await env.DB.prepare(
       "INSERT INTO metro_messages (chat_id, message_id, delete_at_utc) VALUES (?, ?, ?) ON CONFLICT(chat_id, message_id) DO UPDATE SET delete_at_utc = excluded.delete_at_utc"
-    ).bind(chatId, ack.message_id, nowS() + TAG_ACK_TTL).run();
+    ).bind(chatId, ack.message_id, nowS() + ttl).run();
   }
   return ack;
 }
@@ -381,7 +382,7 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
     const own = r && r.from && msg.from && r.from.id === msg.from.id;
     if (doc && own) {
       // راهنما موقته (۱۰ دقیقه) و زیر خود فایل میاد، چون پیام دستور ممکنه پاک بشه
-      await tempAck(env, msg.chat.id, r.message_id, TAG_HELP);
+      await tempAck(env, msg.chat.id, r.message_id, TAG_HELP, TAG_HELP_TTL);
     }
     return false;
   }

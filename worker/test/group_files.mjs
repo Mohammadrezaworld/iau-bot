@@ -253,7 +253,7 @@ ok("/tag message is deleted", sent.some((x) => x.m === "deleteMessage" && x.mess
   const ackMsg = [...sent].reverse().find((x) => x.m === "sendMessage" && x.reply_to_message_id === 5009 && String(x.text).startsWith("🏷"));
   const row = raw.prepare("SELECT delete_at_utc AS d FROM metro_messages WHERE chat_id = -100555").all();
   const now = Math.floor(Date.now() / 1000);
-  ok("«ثبت شد» is queued for deletion in ~10 minutes", !!ackMsg && row.length === 1 && row[0].d >= now + 590 && row[0].d <= now + 610);
+  ok("«ثبت شد» is queued for deletion in ~5 minutes", !!ackMsg && row.length === 1 && row[0].d >= now + 290 && row[0].d <= now + 310);
 }
 sent.length = 0;
 await hook({ message: { message_id: 5011, date: 1200, chat: GROUP, from: { id: 499 }, text: "/tag تقلب", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
@@ -306,7 +306,8 @@ await hook({ message: { message_id: 5013, date: 1300, chat: GROUP, from: { id: 5
   await hook({ message: { message_id: 5033, date: 1700, chat: GROUP, from: { id: 407 }, text: "/tag", reply_to_message: f } });
   const help = replies()[0];
   ok("empty /tag: friendly help under the file, with an example and /untag", !!help && help.reply_to_message_id === 4801 && /\/tag ریاضی/.test(help.text) && /\/untag/.test(help.text) && tokensFor(4801).join(",") === before);
-  ok("empty /tag help is auto-deleted later", raw.prepare("SELECT COUNT(*) AS n FROM metro_messages").get().n === 1);
+  { const h = raw.prepare("SELECT delete_at_utc AS d FROM metro_messages").all(); const now = Math.floor(Date.now() / 1000);
+  ok("empty /tag help is auto-deleted after ~10 minutes", h.length === 1 && h[0].d >= now + 590 && h[0].d <= now + 610); }
   sent.length = 0; raw.prepare("DELETE FROM user_cooldowns").run();
   await hook({ message: { message_id: 5031, date: 1800, chat: GROUP, from: { id: 407 }, text: "/tag جزوه", reply_to_message: f } });
   ok("/tag with only «جزوه» also gets the help", replies().length === 1 && replies()[0].text === G.TAG_HELP);
