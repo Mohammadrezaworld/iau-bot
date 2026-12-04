@@ -410,6 +410,18 @@ CREATE INDEX IF NOT EXISTS group_file_tokens_file ON group_file_tokens (file_id)
 CREATE INDEX IF NOT EXISTS group_files_key ON group_files (file_key, id);
 -- فایل‌های تگ‌خورده (/tag) برای منوی پیوی
 CREATE INDEX IF NOT EXISTS group_files_course ON group_files (course);
+
+-- بکاپ فایل‌های تگ‌خورده در کانال خصوصی (BACKUP_CHANNEL)؛ اگه پست گروه پاک بشه، از بکاپ به کانال عمومی کپی می‌شه
+CREATE TABLE IF NOT EXISTS group_file_backup (
+  file_id        INTEGER PRIMARY KEY,
+  orig_chat      TEXT NOT NULL,
+  orig_msg_id    INTEGER NOT NULL,
+  backup_chat    TEXT NOT NULL,
+  backup_msg_id  INTEGER NOT NULL,
+  checked_utc    INTEGER NOT NULL DEFAULT 0,
+  moved_msg_id   INTEGER NOT NULL DEFAULT 0   -- پیام کانال عمومی بعد از پاک‌شدن پست گروه (۰ = هنوز توی گروهه)
+);
+CREATE INDEX IF NOT EXISTS group_file_backup_due ON group_file_backup (moved_msg_id, checked_utc);
 -- فایل گروه با اسم نامفهوم و بی‌کپشن: منتظر پیام متنی بعدی همون فرستنده (حداکثر ۳ دقیقه)
 CREATE TABLE IF NOT EXISTS group_pending (
   chat_id  TEXT NOT NULL,

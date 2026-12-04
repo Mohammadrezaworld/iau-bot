@@ -374,6 +374,7 @@ export async function handleUntagCommand(env, msg, isAdminUser) {
   }
   await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await dropBackup(env, id);
   await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
   return true;
 }
@@ -410,6 +411,8 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   // course هم پر می‌شه چون labelOf اول course رو نشون می‌ده (اسم فایل فینگلیش «madar Electeriki» ضعیف حساب نمی‌شه و جای برچسب رو می‌گرفت)
   const label = String(arg).trim().slice(0, 200);
   await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
+  // بکاپ خصوصی (خطاش جلوی ثبت تگ رو نمی‌گیره؛ کران بعداً دوباره امتحان می‌کنه)
+  try { await ensureBackup(env, id, msg.chat.id, r.message_id); } catch (e) { console.error("tag_backup_error", String(e && e.message || e).slice(0, 200)); }
   await tempAck(env, msg.chat.id, r.message_id, `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}`);
   return true;
 }
@@ -666,4 +669,171 @@ export async function handleJozveBotCallback(env, cq, isOwnerUser) {
   await setJozveBot(env, on);
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: on ? "روشن شد" : "خاموش شد" });
   return tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, ...jozveBotPanel(on) });
+}
+
+// ---- بکاپ فایل‌های تگ‌خورده ----
+// موقع /tag فایل به کانال خصوصی BACKUP_CHANNEL کپی می‌شه (عمومی نمی‌شه).
+// ساعتی یه بار (دقیقه‌ی ۱۷) فایل‌هایی که ۶ ساعت چک نشدن دسته‌ای امتحان می‌شن: کپی آزمایشی بی‌صدا به بکاپ و پاک‌کردنش.
+// اگه تلگرام بگه پیام گروه دیگه نیست، فقط همون فایل از بکاپ به کانال عمومی (JOZVE_CHANNEL) کپی می‌شه
+// و ردیف group_files به پیام کانال اشاره می‌کنه، پس دکمه‌ها (گروه، پیوی، منو) خودکار لینک کانال رو می‌دن.
+export const BACKUP_CHECK_EVERY = 6 * 3600;
+function backupChat(env) {
+  const v = String(env.BACKUP_CHANNEL || "").trim();
+  if (!v) return "";
+  return /^\d+$/.test(v) ? `-100${v}` : v; // آیدی بدون -100 هم قبوله
+}
+const GONE_RE = /message to copy not found|message to forward not found|message not found|MESSAGE_ID_INVALID/i;
+
+export async function ensureBackup(env, fileId, chatId, messageId) {
+  const bc = backupChat(env);
+  if (!bc || !fileId) return false;
+  const has = await env.DB.prepare("SELECT file_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
+  if (has) return true;
+  const res = await tg(env, "copyMessage", { chat_id: bc, from_chat_id: String(chatId), message_id: messageId, disable_notification: true });
+  if (!res || !res.message_id) return false;
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(fileId, String(chatId), messageId, bc, res.message_id, nowS()).run();
+  return true;
+}
+
+async function dropBackup(env, fileId) {
+  const b = await env.DB.prepare("SELECT backup_chat, backup_msg_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
+  if (!b) return;
+  try { await tg(env, "deleteMessage", { chat_id: b.backup_chat, message_id: b.backup_msg_id }); } catch {}
+  await env.DB.prepare("DELETE FROM group_file_backup WHERE file_id = ?").bind(fileId).run();
+}
+
+// ---- چک ساعتی و دسته‌ای (سقف Worker رایگان: ۵۰ درخواست در هر اجرا) ----
+// copyMessages/deleteMessages تا ۱۰۰ پیام رو با یه درخواست می‌برن. پیام پیدا‌نشده رو تلگرام رد می‌کنه و کپی کمتری برمی‌گردونه.
+// تعداد برابر = همه سالمن (۴ درخواست برای ۱۰۰ فایل). کمتر = یکی پاک شده و فقط چندتا از همون دسته تکی چک می‌شن.
+export const BACKUP_BATCH = 90; // زیر ۱۰۰ پارامتر D1 (UPDATE … IN)
+export const BACKUP_SINGLE_MAX = 2; // چک تکی در هر اجرا (بقیه ساعت بعد)
+export const BACKUP_SPLIT_BUDGET = 14; // درخواست‌های نصف‌کردن دسته در هر اجرا
+export const BACKUP_RUN_MINUTE = 17; // دقیقه‌ی ۱۷ هر ساعت، داخل همون کران دقیقه‌ای (کران جدید نمی‌خواد)
+
+async function copyBatch(env, toChat, fromChat, ids) {
+  try {
+    const res = await tg(env, "copyMessages", { chat_id: toChat, from_chat_id: String(fromChat), message_ids: ids, disable_notification: true });
+    return Array.isArray(res) ? res.map((x) => x.message_id) : [];
+  } catch (e) {
+    console.error("backup_batch_error", String(e && e.message || e).slice(0, 200));
+    return null; // نامعلوم: این دور کاری نمی‌کنیم
+  }
+}
+async function deleteBatch(env, chat, ids) {
+  if (!ids.length) return;
+  try { await tg(env, "deleteMessages", { chat_id: chat, message_ids: ids }); } catch {}
+}
+
+// یه فایل: هنوز توی گروهه؟ نه → از بکاپ به کانال عمومی
+async function probeOne(env, b, now) {
+  let gone = false;
+  try {
+    const probe = await tg(env, "copyMessage", { chat_id: b.backup_chat, from_chat_id: b.orig_chat, message_id: b.orig_msg_id, disable_notification: true });
+    if (probe && probe.message_id) { try { await tg(env, "deleteMessage", { chat_id: b.backup_chat, message_id: probe.message_id }); } catch {} }
+  } catch (e) {
+    gone = Boolean(e && e.refused && GONE_RE.test(String(e.message || "")));
+    if (!gone) console.error("backup_probe_error", b.file_id, String(e && e.message || e).slice(0, 200));
+  }
+  if (gone) {
+    const f = await env.DB.prepare("SELECT caption, course FROM group_files WHERE id = ?").bind(b.file_id).first();
+    const label = String((f && (f.course || f.caption)) || "").slice(0, 900);
+    const moved = await tg(env, "copyMessage", { chat_id: String(env.JOZVE_CHANNEL), from_chat_id: b.backup_chat, message_id: b.backup_msg_id, caption: label ? `📚 ${label}` : undefined });
+    if (moved && moved.message_id) {
+      await env.DB.batch([
+        env.DB.prepare("UPDATE group_files SET source = 'channel', chat_id = ?, message_id = ? WHERE id = ?").bind(String(env.JOZVE_CHANNEL), moved.message_id, b.file_id),
+        env.DB.prepare("UPDATE group_file_backup SET moved_msg_id = ?, checked_utc = ? WHERE file_id = ?").bind(moved.message_id, now, b.file_id),
+      ]);
+      return "moved";
+    }
+  }
+  await env.DB.prepare("UPDATE group_file_backup SET checked_utc = ? WHERE file_id = ?").bind(now, b.file_id).run();
+  return "ok";
+}
+
+export async function checkTaggedBackups(env, now = nowS(), force = false) {
+  const bc = backupChat(env);
+  if (!bc) return { skipped: true };
+  if (!force && new Date(now * 1000).getUTCMinutes() !== BACKUP_RUN_MINUTE) return { skipped: true };
+  const out = { backed: 0, checked: 0, moved: 0, single: 0 };
+  let singles = BACKUP_SINGLE_MAX;
+
+  // ۱) تگ‌خورده‌های بی‌بکاپ (قبل از این قابلیت، یا /tag که کپیش خطا داد): دسته‌ای
+  const { results: miss } = await env.DB.prepare(
+    "SELECT id, chat_id, message_id FROM group_files WHERE course > '' AND source = 'group' AND id NOT IN (SELECT file_id FROM group_file_backup) LIMIT ?"
+  ).bind(BACKUP_BATCH).all();
+  if (miss.length) {
+    const chat = String(miss[0].chat_id);
+    const rows = miss.filter((m) => String(m.chat_id) === chat).sort((a, b) => a.message_id - b.message_id);
+    const copies = await copyBatch(env, bc, chat, rows.map((m) => m.message_id));
+    if (copies && copies.length === rows.length) {
+      // ترتیب کپی‌ها همون ترتیب ورودیه
+      await env.DB.batch(rows.map((m, i) => env.DB.prepare(
+        "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) VALUES (?, ?, ?, ?, ?, ?)"
+      ).bind(m.id, chat, m.message_id, bc, copies[i], now)));
+      out.backed += rows.length;
+    } else if (copies) {
+      // یکی‌شون دیگه نیست: کپی‌های دسته پاک و چندتا تکی (بقیه ساعت بعد)
+      await deleteBatch(env, bc, copies);
+      for (const m of rows.slice(0, singles)) {
+        singles--; out.single++;
+        try { if (await ensureBackup(env, m.id, chat, m.message_id)) out.backed++; }
+        catch (e) {
+          // پست قبل از بکاپ پاک شده یا کپی ممنوعه: یه بار علامت می‌خوره (-1) و دیگه تکرار نمی‌شه
+          if (e && e.refused) await env.DB.prepare(
+            "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc, moved_msg_id) VALUES (?, ?, ?, ?, 0, ?, -1)"
+          ).bind(m.id, chat, m.message_id, bc, now).run();
+        }
+      }
+    }
+  }
+
+  // ۲) چک ۶ ساعته‌ی پست‌های گروه: دسته‌ای
+  const { results: due } = await env.DB.prepare(
+    "SELECT file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id FROM group_file_backup WHERE moved_msg_id = 0 AND checked_utc < ? ORDER BY checked_utc LIMIT ?"
+  ).bind(now - BACKUP_CHECK_EVERY, BACKUP_BATCH).all();
+  if (!due.length) return out;
+  const chat = due[0].orig_chat;
+  const rows = due.filter((b) => b.orig_chat === chat && b.backup_chat === bc).sort((a, b) => a.orig_msg_id - b.orig_msg_id);
+  const copies = await copyBatch(env, bc, chat, rows.map((b) => b.orig_msg_id));
+  if (!copies) return out;
+  await deleteBatch(env, bc, copies);
+  if (copies.length === rows.length) {
+    const ids = rows.map((b) => b.file_id);
+    await env.DB.prepare(`UPDATE group_file_backup SET checked_utc = ? WHERE file_id IN (${ids.map(() => "?").join(",")})`).bind(now, ...ids).run();
+    out.checked += rows.length;
+    return out;
+  }
+  // یکی یا چندتا پاک شدن: دسته نصف می‌شه تا همون‌ها پیدا بشن (هر نصف ۲ درخواست؛ سقف بودجه، بقیه ساعت بعد)
+  // فقط نصف اول کپی می‌شه؛ کمبود نصف دوم از کمبود کل معلومه (هر سطح ۲ درخواست، ۹۰ فایل ≈ ۷ سطح)
+  let budget = BACKUP_SPLIT_BUDGET;
+  const alive = [];
+  const gone = [];
+  const stack = [{ part: rows, missing: rows.length - copies.length }];
+  while (stack.length) {
+    const { part, missing } = stack.pop();
+    if (!missing) { alive.push(...part); continue; }
+    if (missing === part.length) { gone.push(...part); continue; }
+    if (budget < 2) continue; // بقیه ساعت بعد (checked_utc عوض نمی‌شه)
+    budget -= 2;
+    const left = part.slice(0, Math.ceil(part.length / 2));
+    const right = part.slice(left.length);
+    const c = await copyBatch(env, bc, chat, left.map((b) => b.orig_msg_id));
+    if (!c) break;
+    await deleteBatch(env, bc, c);
+    const ml = left.length - c.length;
+    stack.push({ part: left, missing: ml }, { part: right, missing: missing - ml });
+  }
+  if (alive.length) {
+    const ids = alive.map((b) => b.file_id);
+    await env.DB.prepare(`UPDATE group_file_backup SET checked_utc = ? WHERE file_id IN (${ids.map(() => "?").join(",")})`).bind(now, ...ids).run();
+    out.checked += alive.length;
+  }
+  // پاک‌شده‌ها (تکی تأیید و انتقال؛ سقف BACKUP_SINGLE_MAX)
+  for (const b of gone.slice(0, singles)) {
+    out.single++; out.checked++;
+    if ((await probeOne(env, b, now)) === "moved") out.moved++;
+  }
+  return out;
 }

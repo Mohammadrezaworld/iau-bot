@@ -2,7 +2,7 @@
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
 import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
-import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, handleUntagCommand, jozveBotOn, handleJozveBotCallback } from "./group_files.js";
+import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, handleUntagCommand, jozveBotOn, handleJozveBotCallback, checkTaggedBackups } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
 import { processReminders, handleReminderCallback } from "./reminders.js";
 import { handleCallback } from "./wizard.js";
@@ -537,7 +537,7 @@ export default {
           if (event.cron === "* * * * *") {
             // هر دقیقه: پاک‌کردن پیام‌های موقت /metro، بررسی سلامت اسکرپ‌ها و گزارش روزانه.
             // هرکدوم جدا اجرا می‌شه تا خطای یکی، بقیه رو نبره.
-            const tasks = { metro: cleanupMetroMessages, health: checkScrapeHealth, summary: sendDailySummary, batches: expireBatches, parity: announceParity, reminders: processReminders };
+            const tasks = { metro: cleanupMetroMessages, health: checkScrapeHealth, summary: sendDailySummary, batches: expireBatches, parity: announceParity, reminders: processReminders, backups: checkTaggedBackups };
             const names = Object.keys(tasks);
             const results = await Promise.allSettled(names.map((name) => tasks[name](env)));
             results.forEach((r, i) => {
