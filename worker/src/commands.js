@@ -7,7 +7,7 @@ import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
 import { tg } from "./telegram.js";
-import { jozveBotCommand } from "./group_files.js";
+import { jozveBotCommand, dmSearchRows, looksLikeFileAsk } from "./group_files.js";
 import { faDate } from "./calendar.js";
 import { handleManage, publicContacts, publicResources, publicEvents, MANAGE_HELP } from "./manage.js";
 import { handleMetroDocument, metroInfoText, handleMetroCommand } from "./metro.js";
@@ -17,7 +17,7 @@ import { holidayCommand } from "./holidays.js";
 import { undoLast } from "./undo.js";
 import { setQuietCommand } from "./channels.js";
 import { editList } from "./wizard.js";
-import { jozveListText, jozveRemoveList, jozveCategoryCommand, openDmMenu, dmIsMember, sendGate, DM_NOT_MEMBER } from "./jozve.js";
+import { jozveListText, jozveRemoveList, jozveCategoryCommand, openDmMenu, dmIsMember, sendGate, DM_NOT_MEMBER, takeDmClick } from "./jozve.js";
 import { scrapeLogText } from "./monitor.js";
 import { adminMenu } from "./admin_menu.js";
 
@@ -60,7 +60,7 @@ async function runPublicFresh(env, chatId, cmd) {
 const DM_WELCOME = [
   "سلام، خوش اومدی 👋",
   "جزوه، نمونه‌سوال، تقویم ترم، مترو و بقیه‌ی خدمات گروه اینجاست تا گروه شلوغ نشه.",
-  "از دکمه‌های زیر انتخاب کن:",
+  "از دکمه‌ها انتخاب کن، یا اسم درس رو بنویس (مثلاً «جزوه سیستم عامل»):",
 ].join("\n");
 
 // پیام‌های پیوی کاربر عادی (ادمین‌ها به handleAdminMessage می‌رن). خدمات فقط برای اعضای گروه اصلی.
@@ -86,14 +86,31 @@ export async function handleDmUser(env, msg) {
     if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
     return runPublicFresh(env, chatId, cmd);
   }
-  // متن عادی (نه دستور) بی‌جواب نمی‌مونه: منو دوباره باز می‌شه. دستورهای ناشناخته/ادمینی بی‌صدا می‌مونن.
-  if (msg.text && !msg.text.trim().startsWith("/")) return openDmMenu(env, uid, DM_UNKNOWN);
+  // متن عادی (نه دستور): جستجوی جزوه توی ایندکس گروه؛ پیدا نشد → منو. دستورهای ناشناخته/ادمینی بی‌صدا می‌مونن.
+  if (msg.text && !msg.text.trim().startsWith("/")) {
+    if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
+    return dmTypedSearch(env, uid, msg.text);
+  }
   return true;
+}
+
+const DM_FOUND = "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
+const DM_NOT_FOUND = "چیزی پیدا نشد 🤔 اسم درس رو کوتاه‌تر بنویس (مثلاً «جزوه سیستم عامل») یا از دکمه‌ها بگرد 👇";
+// جستجوی تایپی پیوی (کاربر عضو یا ادمین): سهمیه همون سهمیه‌ی کلیک منو (بیش از اون بی‌صدا)
+async function dmTypedSearch(env, uid, text) {
+  if (!(await takeDmClick(env, uid))) return true;
+  const rows = await dmSearchRows(env, text);
+  if (rows) {
+    await tg(env, "sendMessage", { chat_id: uid, text: DM_FOUND, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } });
+    return true;
+  }
+  return openDmMenu(env, uid, looksLikeFileAsk(text) ? DM_NOT_FOUND : DM_UNKNOWN);
 }
 
 const DM_HELP = [
   "راهنما 📌",
   "همه‌چی با دکمه‌های زیره: جزوه و نمونه‌سوال (دسته، درس، استاد)، تقویم ترم، مترو، شماره‌ها، لینک‌ها و رویدادها.",
+  "جزوه رو تایپی هم می‌تونی بگردی، مثلاً بنویس «جزوه سیستم عامل».",
   "هر وقت منو گم شد، /menu بزن.",
 ].join("\n");
 const DM_UNKNOWN = "از دکمه‌های زیر انتخاب کن 👇";
@@ -172,6 +189,8 @@ export async function handleAdminMessage(env, message) {
       return sendMessage(env, chatId, "لغو شد.");
     }
     if (await handleWizardText(env, message)) return;
+    // ادمین بدون جریان فعال: متن عادی = جستجوی جزوه (مثل کاربر عادی)
+    if (message.text && message.text.trim()) return dmTypedSearch(env, userId, message.text);
     return;
   }
 

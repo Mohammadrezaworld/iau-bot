@@ -169,7 +169,8 @@ ok("/updates silent in DM", sent.filter(x => x.m === "sendMessage" || x.m === "s
 memberStatus.v = "member"; sent.length = 0; await dm(77, "/unknownthing");
 ok("unknown command in DM stays silent", sent.length === 0);
 sent.length = 0; await dm(77, "سلام جزوه ریاضی دارید؟");
-ok("plain text in DM reopens the menu instead of silence", calls("sendMessage").some(x => /انتخاب کن/.test(x.text) && x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
+// جستجوی تایپی: چیزی توی ایندکس گروه نیست → «پیدا نشد» با منو (نه سکوت)
+ok("plain text in DM reopens the menu instead of silence", calls("sendMessage").some(x => /پیدا نشد|انتخاب کن/.test(x.text) && x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
 sent.length = 0; await dm(77, "/help");
 ok("/help in DM: short guide with the menu", calls("sendMessage").some(x => /راهنما/.test(x.text) && x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
 sent.length = 0; await dm(77, "/start");
