@@ -329,7 +329,9 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
     await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, id).run();
   }
   // برچسب دستی همیشه کپشن دکمه می‌شه
-  await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(String(arg).trim().slice(0, 200), id).run();
+  // course هم پر می‌شه چون labelOf اول course رو نشون می‌ده (اسم فایل فینگلیش «madar Electeriki» ضعیف حساب نمی‌شه و جای برچسب رو می‌گرفت)
+  const label = String(arg).trim().slice(0, 200);
+  await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
   const ack = await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
   // پیام «ثبت شد» موقته: کران دقیقه‌ای (cleanupMetroMessages) بعد از ۱۰ دقیقه پاکش می‌کنه
   if (ack && ack.message_id) {

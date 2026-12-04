@@ -260,6 +260,13 @@ await hook({ message: { message_id: 5011, date: 1200, chat: GROUP, from: { id: 4
 ok("/tag by someone else (not admin) is ignored", !tokensFor(5009).includes("تقلب") && replies().length === 0);
 await hook({ message: { message_id: 5012, date: 1200, chat: GROUP, from: { id: 5 }, text: "/tag فیزیک ۲ استاد نوری", reply_to_message: { message_id: 4800, date: 900, from: { id: 406 }, document: { file_name: "old.pdf", mime_type: "application/pdf", file_unique_id: "kp6" } } } });
 ok("/tag by admin on an unindexed file indexes and labels it", tokensFor(4800).includes("نوری"));
+await hook({ message: { message_id: 5013, date: 1300, chat: GROUP, from: { id: 5 }, text: "/tag تمرین مدار الکتریکی مسعودی نیا", reply_to_message: { message_id: 4801, date: 900, from: { id: 407 }, document: { file_name: "madar Electeriki.pdf", mime_type: "application/pdf", file_unique_id: "kp7" } } } });
+{
+  sent.length = 0;
+  await hook({ message: { message_id: 5014, date: 1400, chat: GROUP, from: { id: 408 }, text: "جزوه مسعودی نیا کسی داره؟" } });
+  const btns = JSON.stringify(sent.filter((x) => x.m === "sendMessage").map((x) => x.reply_markup || ""));
+  ok("/tag label is the button text even when the file name is readable Finglish", btns.includes("تمرین مدار الکتریکی مسعودی نیا") && !btns.includes("madar Electeriki"));
+}
 
 // روشن/خاموش ربات جزوه (فقط مالک)
 const PRIV = (uid) => ({ id: uid, type: "private" });
