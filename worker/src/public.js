@@ -35,7 +35,7 @@ export async function getSetting(env, key, fallback = null) {
   return row ? row.value : fallback;
 }
 
-function buildAnswer(cmd, startIso, today) {
+export function buildAnswer(cmd, startIso, today) {
   const idx = weekIndex(startIso, today);
   const before = daysBetween(today, startIso) > 0;
 

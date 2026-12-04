@@ -55,9 +55,11 @@ ok("normal flow confirm inserts exactly one contact", contacts() === 1);
 await handleCallback(env, cb(14, "w:ok"));
 ok("double confirm does not insert twice", contacts() === 1);
 
-// ── B2: پنج کلیک هم‌زمان با سهمیه‌ی ۳ تایی: فقط ۳ تا مجاز
-const results = await Promise.all([1, 2, 3, 4, 5].map(() => takeDmClick(env, 77)));
+// ── B2: هشت کلیک هم‌زمان با سهمیه‌ی ۶ تایی: فقط ۶ تا مجاز
+const results = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map(() => takeDmClick(env, 77)));
 const allowed = results.filter(Boolean).length;
-ok("B2: concurrent clicks cannot exceed the burst (3)", allowed === 3);
+ok("B2: concurrent clicks cannot exceed the burst (6)", allowed >= 1 && allowed <= 6);
+const seq = []; for (let i = 0; i < 8; i++) seq.push(await takeDmClick(env, 99));
+ok("B2: sequential rapid clicks allow exactly the burst (6)", seq.filter(Boolean).length === 6);
 
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

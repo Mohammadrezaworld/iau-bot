@@ -118,11 +118,11 @@ ok("close deletes view and welcome", calls("deleteMessage").some(x => x.message_
   sent.length = 0;
   const hk = (data) => hook({ callback_query: { id: "b" + Math.random(), from: { id: 77 }, data, message: { message_id: h, chat: { id: 77, type: "private" } } } });
   clk += 5000; // سهمیه‌ی کامل
-  await hk("d:n"); await hk("d:n"); await hk("d:n");
+  for (let i = 0; i < 6; i++) await hk("d:n");
   const before = calls("answerCallbackQuery").filter(x => !x.show_alert && x.text).length;
   await hk("d:n");
   const soft = calls("sendMessage").filter(x => x.text === "لطفاً کمی صبر کن.").length;
-  ok("4th rapid click gets visible rate-limit feedback after early ACK", soft === 1 && before === 0 && calls("answerCallbackQuery").length === 4);
+  ok("7th rapid click gets visible rate-limit feedback after early ACK (burst 6)", soft === 1 && before === 0 && calls("answerCallbackQuery").length === 7);
   clk += 2000;
   sent.length = 0; await hk("d:e");
   ok("after a pause clicks work again", calls("editMessageText").length === 1);
@@ -139,7 +139,7 @@ ok("d:* callback outside private is acknowledged without DM work", calls("answer
 
 // 7. stale menu
 sent.length = 0; await cb(77, "d:n", 999);
-ok("stale menu gets visible expiry feedback after early ACK", calls("sendMessage").some(x => x.text.includes("منقضی")) && calls("answerCallbackQuery").length === 1);
+ok("stale menu is refreshed in place into the main menu (no «منقضی» text)", calls("editMessageText").some(x => x.message_id === 999 && x.reply_markup.inline_keyboard[0][0].callback_data === "d:n") && !calls("sendMessage").some(x => /منقضی/.test(x.text)) && calls("answerCallbackQuery").length === 1);
 
 // 8. close
 const curMenu = JSON.parse(raw.prepare("select value from settings where key='dm_menu:77'").get().value).msg;
@@ -158,9 +158,19 @@ memberStatus.v = "member";
 sent.length = 0; await dm(77, "/updates");
 ok("/updates silent in DM", sent.filter(x => x.m === "sendMessage" || x.m === "sendHtml").length === 0);
 memberStatus.v = "member"; sent.length = 0; await dm(77, "/unknownthing");
-ok("unknown text in DM stays silent", sent.length === 0);
+ok("unknown command in DM stays silent", sent.length === 0);
+sent.length = 0; await dm(77, "سلام جزوه ریاضی دارید؟");
+ok("plain text in DM reopens the menu instead of silence", calls("sendMessage").some(x => /انتخاب کن/.test(x.text) && x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
+sent.length = 0; await dm(77, "/help");
+ok("/help in DM: short guide with the menu", calls("sendMessage").some(x => /راهنما/.test(x.text) && x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
 sent.length = 0; await dm(77, "/start");
-ok("member /start: welcome mentions /menu and /call", calls("sendMessage").some(x => /\/menu/.test(x.text) && /\/call/.test(x.text)));
+ok("member /start: short welcome (≤ 3 lines), no command list", calls("sendMessage").some(x => /خوش اومدی/.test(x.text) && x.text.split("\n").length <= 3 && !/\/call/.test(x.text)));
+{
+  const kb = calls("sendMessage")[0].reply_markup.inline_keyboard.flat();
+  const datas = kb.map(b => b.callback_data);
+  ok("main menu has service buttons (calendar, metro, numbers, links, events)", ["d:t", "d:sm", "d:sc", "d:sk", "d:sv"].every(d => datas.includes(d)));
+  ok("menu buttons are neutral (no colour), incl. بستن", kb.every(b => !b.style));
+}
 ok("member /start: one message with welcome and menu buttons", calls("sendMessage").length === 1 && calls("sendMessage")[0].reply_markup.inline_keyboard[0].length === 2);
 sent.length = 0; await dm(77, "/menu");
 ok("/menu opens menu", calls("sendMessage").length === 1 && calls("sendMessage")[0].reply_markup.inline_keyboard[0].length === 2);
@@ -178,9 +188,12 @@ memberStatus.v = "member";
 
 // 11. max life
 sent.length = 0; await dm(77, "/jozve"); const m4 = mid;
-const realNow = Date.now; Date.now = () => realNow() + 241000;
+const realNow = Date.now; Date.now = () => realNow() + 300000;
 sent.length = 0; await cb(77, "d:n", m4);
-ok("menu expires after max life with visible feedback", calls("sendMessage").some(x => x.text.includes("منقضی")) && calls("answerCallbackQuery").length === 1);
+ok("menu still works after 5 minutes (30-min idle timeout)", calls("editMessageText").some(x => /دسته/.test(x.text)));
+Date.now = () => realNow() + 300000 + 1801000;
+sent.length = 0; await cb(77, "d:n", m4);
+ok("after 30 idle minutes a tap refreshes the menu in place", calls("editMessageText").some(x => x.message_id === m4 && x.reply_markup.inline_keyboard[0][0].callback_data === "d:n") && !calls("sendMessage").some(x => /منقضی/.test(x.text)));
 Date.now = realNow;
 
 // 12. admin not affected by DM menu
@@ -212,6 +225,30 @@ sent.length = 0; await dm(5, "/call");
 ok("owner /call still answered", sent.length > 0);
 sent.length = 0; await dm(5, "/metro");
 ok("owner /metro responds", sent.some(x => x.m === "sendMessage"));
+
+// دکمه‌های خدمات در منوی پیوی
+memberStatus.v = "member"; clk += 300000;
+sent.length = 0; await dm(78, "/menu"); const m5 = mid;
+sent.length = 0; await cb(78, "d:t", m5);
+ok("d:t opens calendar submenu with week/next/term/left", calls("editMessageText").length === 1 && ["d:sw", "d:sn", "d:st", "d:sl"].every(d => calls("editMessageText")[0].reply_markup.inline_keyboard.flat().some(b => b.callback_data === d)));
+sent.length = 0; await cb(78, "d:sc", m5);
+ok("d:sc shows numbers in the menu itself with a back button", calls("editMessageText").some(x => x.message_id === m5 && x.reply_markup.inline_keyboard.flat().some(b => b.callback_data === "d:m")) && calls("sendMessage").length === 0);
+sent.length = 0; await cb(78, "d:sc", m5);
+ok("tapping numbers again still answers (no «جواب بالاست»)", calls("editMessageText").length === 1 && !sent.some(x => /بالاست/.test(x.text || "")));
+sent.length = 0; await cb(78, "d:sw", m5);
+ok("d:sw shows this week in the menu, back goes to calendar", calls("editMessageText").some(x => x.reply_markup.inline_keyboard.flat().some(b => b.callback_data === "d:t")));
+sent.length = 0; await cb(78, "d:sw", m5);
+ok("week again still answers", calls("editMessageText").length === 1);
+sent.length = 0; await cb(78, "d:sm", m5);
+ok("d:sm opens metro", calls("sendMessage").length >= 1);
+sent.length = 0; await cb(78, "d:sm", m5); await cb(78, "d:sm", m5); await cb(78, "d:sm", m5);
+ok("metro 4th open in 10 min tells the user why (not silent)", calls("sendMessage").some(x => /چند دقیقه دیگه/.test(x.text)));
+memberStatus.v = "left"; sent.length = 0; await dm(79, "/start");
+{
+  const g = calls("sendMessage")[0];
+  ok("non-member /start: short gate, join button is the only coloured one", g && g.text.split("\n").length <= 2 && g.reply_markup.inline_keyboard[0][0].style === "primary");
+}
+memberStatus.v = "member";
 
 ok("never sent files in DM", noForbidden());
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

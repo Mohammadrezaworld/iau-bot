@@ -4,6 +4,10 @@ import { tg, sendMessage, tryDeleteMessage, answerCallback } from "./telegram.js
 import { isAdmin, getRole, audit } from "./admin.js";
 import { recordEvent } from "./monitor.js";
 import { indexChannelFile } from "./group_files.js";
+import { handleMetroCommand } from "./metro.js";
+import { buildAnswer, getSetting } from "./public.js";
+import { publicContacts, publicResources, publicEvents } from "./manage.js";
+import { tehranToday, addDays } from "./calendar.js";
 import { claimExternal, finishExternal, LeaseLostError, AmbiguousError } from "./effects.js";
 
 const RESULT_TTL = 300;
@@ -196,6 +200,8 @@ function grid(buttons, tail = []) {
 // دسته‌ها: "note" یا "exam"؛ هر کدوم جدول خودشون رو دارن
 const TABLE = { note: "jozve_files", exam: "exam_files", book: "book_files", course: "course_files", channel: "channel_files" };
 const CB = { note: { c: "j:c:", f: "j:f:" }, exam: { c: "j:ec:", f: "j:ef:" } };
+// متن خالی‌بودن هر نوع (یک‌دست و خودمونی)
+const EMPTY = { note: "هنوز جزوه‌ای ثبت نشده.", exam: "هنوز نمونه‌سوالی ثبت نشده.", book: "هنوز کتابی ثبت نشده.", course: "هنوز دوره‌ای ثبت نشده.", channel: "هنوز چنلی ثبت نشده." };
 const TITLE = { note: "جزوه‌ها", exam: "نمونه‌سوال", book: "کتاب‌ها", course: "دوره‌ها", channel: "چنل‌های مفید" };
 // درس‌هایی که دسته ندارن، دروس اختصاصی حساب می‌شن (جدول‌ها: عمومی، معارف و پایه جدا ثبت شدن)
 const DEFAULT_CATEGORY = "دروس اختصاصی";
@@ -552,10 +558,9 @@ export async function handleJozveRemoveCallback(env, cq) {
 // ───── منوی شخصی پیوی (کاربر عادی) ─────
 // فقط دکمه‌ی لینک پست کانال عمومی؛ ربات فایل جزوه رو در پیوی نمی‌فرسته.
 // هر کاربر یک منوی فعال داره؛ جابه‌جایی با ویرایش همان پیام. دسترسی فقط برای اعضای گروه اصلی.
-const DM_TTL = 120; // هر کلیک، ۱۲۰ ثانیه‌ی دیگه می‌ده
-const DM_MAX_LIFE = 240; // سقف عمر منو از لحظه‌ی ساخت
-export const DM_NOT_MEMBER = "برای استفاده از خدمات ربات باید عضو گروه اصلی باشی. بعد از عضویت دوباره /start بزن.";
-const DM_EXPIRED = "این منو منقضی شده. دوباره /jozve بزن.";
+const DM_TTL = 1800; // منو بعد از ۳۰ دقیقه بی‌کاری پاک می‌شه؛ هر کلیک دوباره ۳۰ دقیقه می‌ده
+const DM_MAX_LIFE = DM_TTL; // از آخرین کلیک حساب می‌شه (state.created با هر کلیک تازه می‌شه)
+export const DM_NOT_MEMBER = "برای استفاده از ربات اول عضو گروه شو، بعد دوباره /start بزن.";
 const DM_NOT_OWNER = "این منو مال تو نیست!";
 const DM_LINK_LIMIT = 40;
 export const DM_MENU_PROMPT = "یکی از گزینه‌ها رو انتخاب کن:";
@@ -632,13 +637,49 @@ async function saveDmMenu(env, uid, state) {
 }
 
 function dmMainMarkup() {
-  return grid([
-    { text: "جزوه‌ها", callback_data: "d:n" },
-    { text: "نمونه‌سوال", callback_data: "d:e" },
-    { text: "کتاب", callback_data: "d:b" },
-    { text: "دوره", callback_data: "d:u" },
-    { text: "چنل مفید", callback_data: "d:h" },
-  ], [{ text: "بستن", callback_data: "d:x" }]);
+  return { inline_keyboard: [
+    [{ text: "📚 جزوه‌ها", callback_data: "d:n" }, { text: "📝 نمونه‌سوال", callback_data: "d:e" }],
+    [{ text: "📖 کتاب", callback_data: "d:b" }, { text: "🎓 دوره", callback_data: "d:u" }, { text: "📢 چنل مفید", callback_data: "d:h" }],
+    [{ text: "📅 تقویم ترم", callback_data: "d:t" }, { text: "🚇 مترو", callback_data: "d:sm" }],
+    [{ text: "📞 شماره‌ها", callback_data: "d:sc" }, { text: "🔗 لینک‌ها", callback_data: "d:sk" }, { text: "🗓 رویدادها", callback_data: "d:sv" }],
+    [{ text: "بستن", callback_data: "d:x" }],
+  ] };
+}
+
+// زیرمنوی تقویم ترم
+function dmCalendarView() {
+  return {
+    text: "📅 تقویم ترم:",
+    markup: { inline_keyboard: [
+      [{ text: "هفته‌ی جاری", callback_data: "d:sw" }, { text: "هفته‌ی بعد", callback_data: "d:sn" }],
+      [{ text: "هفته‌های ترم", callback_data: "d:st" }, { text: "روزهای باقی‌مانده", callback_data: "d:sl" }],
+      [{ text: "بازگشت", callback_data: "d:m" }, { text: "بستن", callback_data: "d:x" }],
+    ] },
+  };
+}
+
+// دکمه‌های خدمات (d:s<حرف>): جواب جای خود منو میاد، با دکمه‌ی بازگشت (بدون کش گروه، پس هر بار جواب می‌ده)
+// مترو منوی تعاملی خودش رو داره و پیام جدا می‌فرسته
+export const DM_SERVICE = { w: "/week", n: "/next", t: "/term", l: "/left", c: "/call", k: "/links", v: "/events", m: "/metro" };
+const CALENDAR_LETTERS = ["w", "n", "t", "l"];
+async function dmServiceView(env, letter) {
+  const cmd = DM_SERVICE[letter];
+  let text;
+  let parse_mode;
+  if (CALENDAR_LETTERS.includes(letter)) {
+    const startIso = await getSetting(env, "semester_start", "2026-09-12");
+    text = buildAnswer(cmd, startIso, tehranToday());
+  } else if (letter === "c") {
+    text = await publicContacts(env);
+    parse_mode = "HTML";
+  } else if (letter === "k") {
+    text = await publicResources(env);
+  } else if (letter === "v") {
+    text = await publicEvents(env);
+  } else return null;
+  if (text.length > 4000) text = text.slice(0, 3990) + "…";
+  const back = { text: "بازگشت", callback_data: CALENDAR_LETTERS.includes(letter) ? "d:t" : "d:m" };
+  return { text, parse_mode, markup: { inline_keyboard: [[back, { text: "بستن", callback_data: "d:x" }]] } };
 }
 
 // کتاب، دوره و چنل مفید دسته‌ی درس ندارن: مستقیم فهرست نام‌ها
@@ -650,7 +691,7 @@ async function dmNamesView(env, kind) {
     .filter((c) => bytes(c) <= MAX_NAME_BYTES)
     .map((c) => ({ text: c, callback_data: `d:o${letterOf(kind)}${c}` }));
   return {
-    text: buttons.length ? `${TITLE[kind]}: کدوم؟` : `فعلاً ${TITLE[kind]} ثبت نشده.`,
+    text: buttons.length ? `${TITLE[kind]}: کدوم؟` : EMPTY[kind],
     markup: grid(buttons, [{ text: "بازگشت", callback_data: "d:m" }, { text: "بستن", callback_data: "d:x" }]),
   };
 }
@@ -660,7 +701,7 @@ async function dmCategoriesView(env, kind) {
   const map = await categoryMap(env);
   const cats = new Set(results.map((r) => map.get(r.course) || DEFAULT_CATEGORY));
   const ordered = [...CATEGORY_ORDER.filter((c) => cats.has(c)), ...[...cats].filter((c) => !CATEGORY_ORDER.includes(c))];
-  const text = ordered.length ? `${TITLE[kind]}: کدوم دسته؟` : `فعلاً ${TITLE[kind]}ی ثبت نشده.`;
+  const text = ordered.length ? `${TITLE[kind]}: کدوم دسته؟` : EMPTY[kind];
   const buttons = ordered
     .filter((c) => bytes(c) <= MAX_CATEGORY_BYTES)
     .map((c) => ({ text: c, callback_data: `d:c${letterOf(kind)}${c}` }));
@@ -721,6 +762,8 @@ async function dmFilesView(env, kind, course, prof) {
 async function dmView(env, data) {
   const t = data[2];
   if (t === "m") return { text: DM_MENU_PROMPT, markup: dmMainMarkup() };
+  if (t === "t" && data.length === 3) return dmCalendarView();
+  if (t === "s" && data.length === 4) return dmServiceView(env, data[3]);
   if (t === "n" || t === "e") return dmCategoriesView(env, kindOfLetter(t));
   if (LISTED_LETTERS.includes(t) && data.length === 3) return dmNamesView(env, kindOfLetter(t));
   const kind = kindOfLetter(data[3]);
@@ -749,7 +792,7 @@ export async function openDmMenu(env, uid, text = DM_MENU_PROMPT, host = false) 
 
 // کلیک روی منوی پیوی: فقط صاحب منو و فقط اگه هنوز عضو گروه باشه
 // سهمیه‌ی کلیک هر کاربر در منوی پیوی: یک کلیک در ثانیه، با تحمل ۳ کلیک پشت‌سرهم
-const DM_CLICK_BURST = 3;
+const DM_CLICK_BURST = 6;
 const dmClickKey = (uid) => `dm_clicks:${uid}`;
 // compare-and-set: نوشتن فقط وقتی مقدار هنوز همان چیزی است که خوانده شد؛ وگرنه دوباره خوانده و امتحان می‌شود
 export async function takeDmClick(env, uid) {
@@ -781,12 +824,24 @@ export async function handleDmCallback(env, cq) {
     await rememberMsg(env, chatId, sent.message_id, LIMIT_TTL);
     return;
   }
-  const state = await getDmMenu(env, uid);
+  let state = await getDmMenu(env, uid);
   if (!state || state.msg !== msgId || nowS() > state.created + DM_MAX_LIFE) {
-    const sent = await sendMessage(env, chatId, DM_EXPIRED);
-    await rememberMsg(env, chatId, sent.message_id, RESULT_TTL);
-    await tryDeleteMessage(env, chatId, msgId);
-    if (state && state.msg === msgId) await saveDmMenu(env, uid, null);
+    // منوی قدیمی یا خوابیده: همون پیام به منوی اصلی تازه تبدیل می‌شه (بدون پیام «منقضی»)
+    if (!(await dmIsMember(env, uid))) {
+      await tryDeleteMessage(env, chatId, msgId);
+      await sendGate(env, chatId, DM_NOT_MEMBER);
+      return;
+    }
+    if (state && state.msg && state.msg !== msgId) await tryDeleteMessage(env, chatId, state.msg);
+    if (state && state.hostMsg && state.hostMsg !== msgId) await tryDeleteMessage(env, chatId, state.hostMsg);
+    try {
+      await tg(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: DM_MENU_PROMPT, reply_markup: dmMainMarkup() });
+    } catch (err) {
+      console.error("dm_refresh", err && err.message ? err.message : "unknown");
+      return openDmMenu(env, uid);
+    }
+    await saveDmMenu(env, uid, { msg: msgId, created: nowS() });
+    await rememberMsg(env, chatId, msgId, DM_TTL);
     return;
   }
 
@@ -804,9 +859,14 @@ export async function handleDmCallback(env, cq) {
     await saveDmMenu(env, uid, null);
     return;
   }
+  if (data === "d:sm") {
+    await handleMetroCommand(env, { chat: { id: chatId, type: "private" }, from: cq.from, text: "/metro" });
+    await saveDmMenu(env, uid, { ...state, created: nowS() });
+    await rememberMsg(env, chatId, msgId, DM_TTL);
+    return;
+  }
   const view = await dmView(env, data);
   if (!view) return;
-  const left = Math.max(1, state.created + DM_MAX_LIFE - nowS());
   if (state.host) {
     // اولین جابه‌جایی از منوی خوش‌آمد: متن خوش‌آمد سرِ جاش می‌مونه؛ دکمه‌هاش برداشته و منو زیرش ادامه پیدا می‌کنه
     try {
@@ -814,16 +874,18 @@ export async function handleDmCallback(env, cq) {
     } catch (err) {
       console.error("dm_unmark", err && err.message ? err.message : "unknown");
     }
-    const sent = await tg(env, "sendMessage", { chat_id: chatId, text: view.text, reply_markup: view.markup });
-    await saveDmMenu(env, uid, { msg: sent.message_id, created: state.created, hostMsg: msgId });
-    await rememberMsg(env, chatId, sent.message_id, Math.min(DM_TTL, left));
+    const sent = await tg(env, "sendMessage", { chat_id: chatId, text: view.text, reply_markup: view.markup, disable_web_page_preview: true, ...(view.parse_mode ? { parse_mode: view.parse_mode } : {}) });
+    await saveDmMenu(env, uid, { msg: sent.message_id, created: nowS(), hostMsg: msgId });
+    await rememberMsg(env, chatId, sent.message_id, DM_TTL);
+    await rememberMsg(env, chatId, msgId, DM_TTL);
     return;
   }
   try {
-    await tg(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: view.text, reply_markup: view.markup });
+    await tg(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: view.text, reply_markup: view.markup, disable_web_page_preview: true, ...(view.parse_mode ? { parse_mode: view.parse_mode } : {}) });
   } catch (err) {
     console.error("dm_edit", err && err.message ? err.message : "unknown");
   }
   // هر کلیک TTL رو تمدید می‌کنه، ولی بیشتر از سقف عمر منو نمی‌مونه
-  await rememberMsg(env, chatId, msgId, Math.min(DM_TTL, left));
+  await saveDmMenu(env, uid, { ...state, created: nowS() });
+  await rememberMsg(env, chatId, msgId, DM_TTL);
 }
