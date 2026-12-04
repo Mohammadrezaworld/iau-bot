@@ -412,7 +412,7 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const label = String(arg).trim().slice(0, 200);
   await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
   // بکاپ خصوصی (خطاش جلوی ثبت تگ رو نمی‌گیره؛ کران بعداً دوباره امتحان می‌کنه)
-  try { await ensureBackup(env, id, msg.chat.id, r.message_id); } catch (e) { console.error("tag_backup_error", String(e && e.message || e).slice(0, 200)); }
+  try { await ensureBackup(env, id, msg.chat.id, r.message_id, label); } catch (e) { console.error("tag_backup_error", String(e && e.message || e).slice(0, 200)); }
   await tempAck(env, msg.chat.id, r.message_id, `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}`);
   return true;
 }
@@ -684,12 +684,25 @@ function backupChat(env) {
 }
 const GONE_RE = /message to copy not found|message to forward not found|message not found|MESSAGE_ID_INVALID/i;
 
-export async function ensureBackup(env, fileId, chatId, messageId) {
+// کپشن کپی بکاپ: برچسب /tag (پست اصلی گروه معمولاً کپشن نداره و برچسب توی پیام جدای /tag بوده)
+export function backupCaption(label) {
+  const l = String(label || "").trim();
+  return l ? `📚 ${l}`.slice(0, 1000) : undefined;
+}
+
+export async function ensureBackup(env, fileId, chatId, messageId, label = "") {
   const bc = backupChat(env);
   if (!bc || !fileId) return false;
-  const has = await env.DB.prepare("SELECT file_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
-  if (has) return true;
-  const res = await tg(env, "copyMessage", { chat_id: bc, from_chat_id: String(chatId), message_id: messageId, disable_notification: true });
+  const caption = backupCaption(label);
+  const has = await env.DB.prepare("SELECT backup_chat, backup_msg_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
+  if (has) {
+    // /tag دوباره با برچسب تازه: کپشن بکاپ هم به‌روز می‌شه (خطاش مهم نیست)
+    if (caption && has.backup_msg_id > 0) {
+      try { await tg(env, "editMessageCaption", { chat_id: has.backup_chat, message_id: has.backup_msg_id, caption }); } catch {}
+    }
+    return true;
+  }
+  const res = await tg(env, "copyMessage", { chat_id: bc, from_chat_id: String(chatId), message_id: messageId, disable_notification: true, ...(caption ? { caption } : {}) });
   if (!res || !res.message_id) return false;
   await env.DB.prepare(
     "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) VALUES (?, ?, ?, ?, ?, ?)"
@@ -710,6 +723,7 @@ async function dropBackup(env, fileId) {
 export const BACKUP_BATCH = 90; // زیر ۱۰۰ پارامتر D1 (UPDATE … IN)
 export const BACKUP_SINGLE_MAX = 2; // چک تکی در هر اجرا (بقیه ساعت بعد)
 export const BACKUP_SPLIT_BUDGET = 14; // درخواست‌های نصف‌کردن دسته در هر اجرا
+export const BACKUP_FILL_MAX = 5; // تگ‌خورده‌ی بی‌بکاپ در هر اجرا، تکی و با کپشن (copyMessages کپشن نمی‌گیره)
 export const BACKUP_RUN_MINUTE = 17; // دقیقه‌ی ۱۷ هر ساعت، داخل همون کران دقیقه‌ای (کران جدید نمی‌خواد)
 
 async function copyBatch(env, toChat, fromChat, ids) {
@@ -759,33 +773,18 @@ export async function checkTaggedBackups(env, now = nowS(), force = false) {
   const out = { backed: 0, checked: 0, moved: 0, single: 0 };
   let singles = BACKUP_SINGLE_MAX;
 
-  // ۱) تگ‌خورده‌های بی‌بکاپ (قبل از این قابلیت، یا /tag که کپیش خطا داد): دسته‌ای
+  // ۱) تگ‌خورده‌های بی‌بکاپ (قبل از این قابلیت، یا /tag که کپیش خطا داد): تکی با کپشن برچسب، حداکثر BACKUP_FILL_MAX
   const { results: miss } = await env.DB.prepare(
-    "SELECT id, chat_id, message_id FROM group_files WHERE course > '' AND source = 'group' AND id NOT IN (SELECT file_id FROM group_file_backup) LIMIT ?"
-  ).bind(BACKUP_BATCH).all();
-  if (miss.length) {
-    const chat = String(miss[0].chat_id);
-    const rows = miss.filter((m) => String(m.chat_id) === chat).sort((a, b) => a.message_id - b.message_id);
-    const copies = await copyBatch(env, bc, chat, rows.map((m) => m.message_id));
-    if (copies && copies.length === rows.length) {
-      // ترتیب کپی‌ها همون ترتیب ورودیه
-      await env.DB.batch(rows.map((m, i) => env.DB.prepare(
-        "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(m.id, chat, m.message_id, bc, copies[i], now)));
-      out.backed += rows.length;
-    } else if (copies) {
-      // یکی‌شون دیگه نیست: کپی‌های دسته پاک و چندتا تکی (بقیه ساعت بعد)
-      await deleteBatch(env, bc, copies);
-      for (const m of rows.slice(0, singles)) {
-        singles--; out.single++;
-        try { if (await ensureBackup(env, m.id, chat, m.message_id)) out.backed++; }
-        catch (e) {
-          // پست قبل از بکاپ پاک شده یا کپی ممنوعه: یه بار علامت می‌خوره (-1) و دیگه تکرار نمی‌شه
-          if (e && e.refused) await env.DB.prepare(
-            "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc, moved_msg_id) VALUES (?, ?, ?, ?, 0, ?, -1)"
-          ).bind(m.id, chat, m.message_id, bc, now).run();
-        }
-      }
+    "SELECT id, chat_id, message_id, course FROM group_files WHERE course > '' AND source = 'group' AND id NOT IN (SELECT file_id FROM group_file_backup) LIMIT ?"
+  ).bind(BACKUP_FILL_MAX).all();
+  for (const m of miss) {
+    out.single++;
+    try { if (await ensureBackup(env, m.id, m.chat_id, m.message_id, m.course)) out.backed++; }
+    catch (e) {
+      // پست قبل از بکاپ پاک شده یا کپی ممنوعه: یه بار علامت می‌خوره (-1) و دیگه تکرار نمی‌شه
+      if (e && e.refused) await env.DB.prepare(
+        "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc, moved_msg_id) VALUES (?, ?, ?, ?, 0, ?, -1)"
+      ).bind(m.id, String(m.chat_id), m.message_id, bc, now).run();
     }
   }
 
