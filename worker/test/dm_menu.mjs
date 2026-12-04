@@ -103,13 +103,22 @@ ok("exam categories exist", /نمونه‌سوال/.test(calls("editMessageText"
 sent.length = 0; await dm(77, "/start");
 const hostId = mid;
 sent.length = 0; await cb(77, "d:n", hostId);
-ok("welcome not edited; keyboard removed", !calls("editMessageText").length && calls("editMessageReplyMarkup").some(x => x.message_id === hostId && x.reply_markup.inline_keyboard.length === 0));
-ok("categories sent as new message", calls("sendMessage").length === 1 && /دسته|جزوه/.test(calls("sendMessage")[0].text) && calls("sendMessage")[0].reply_markup);
+ok("welcome untouched: not edited, keyboard kept", !calls("editMessageText").length && !calls("editMessageReplyMarkup").length && !calls("deleteMessage").length);
+ok("categories sent as a panel under the welcome", calls("sendMessage").length === 1 && /دسته|جزوه/.test(calls("sendMessage")[0].text) && calls("sendMessage")[0].reply_markup);
 const viewId = JSON.parse(raw.prepare("select value from settings where key='dm_menu:77'").get().value).msg;
 sent.length = 0; await cb(77, "d:e", viewId);
-ok("later navigation edits the new view", calls("editMessageText").length === 1 && calls("editMessageText")[0].message_id === viewId);
+ok("navigation inside the panel edits the panel", calls("editMessageText").length === 1 && calls("editMessageText")[0].message_id === viewId);
+sent.length = 0; await cb(77, "d:sc", hostId);
+ok("another welcome button edits the same panel (no new message, welcome kept)", calls("editMessageText").length === 1 && calls("editMessageText")[0].message_id === viewId && calls("sendMessage").length === 0 && !calls("deleteMessage").length);
 sent.length = 0; await cb(77, "d:x", viewId);
-ok("close deletes view and welcome", calls("deleteMessage").some(x => x.message_id === viewId) && calls("deleteMessage").some(x => x.message_id === hostId));
+ok("closing the panel keeps the welcome and its buttons", calls("deleteMessage").some(x => x.message_id === viewId) && !calls("deleteMessage").some(x => x.message_id === hostId));
+sent.length = 0; await cb(77, "d:n", hostId);
+ok("after closing, a welcome button opens a fresh panel", calls("sendMessage").length === 1 && !calls("deleteMessage").length);
+const viewId2 = JSON.parse(raw.prepare("select value from settings where key='dm_menu:77'").get().value).msg;
+sent.length = 0; await cb(77, "d:x", hostId);
+ok("بستن on the welcome itself closes both", calls("deleteMessage").some(x => x.message_id === viewId2) && calls("deleteMessage").some(x => x.message_id === hostId));
+sent.length = 0; await dm(77, "/links"); await dm(77, "/links");
+ok("typed /links in DM answers fresh each time (no «جواب بالاست»)", calls("sendMessage").length === 2 && !calls("sendMessage").some(x => /بالاست/.test(x.text)));
 
 // 5c. burst limiter: 3 quick clicks pass, 4th gets soft toast, after a second it passes again
 {

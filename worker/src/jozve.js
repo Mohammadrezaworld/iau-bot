@@ -810,7 +810,8 @@ export async function openDmMenu(env, uid, text = DM_MENU_PROMPT, host = false) 
   const main = dmMainMarkup();
   const sent = await tg(env, "sendMessage", { chat_id: uid, text, reply_markup: main });
   const now = nowS();
-  await saveDmMenu(env, uid, { msg: sent.message_id, created: now, host });
+  // با /start: پیام خوش‌آمد میزبان دکمه‌هاست و پنل هنوز نیست
+  await saveDmMenu(env, uid, host ? { hostMsg: sent.message_id, msg: null, created: now } : { msg: sent.message_id, created: now });
   await rememberMsg(env, uid, sent.message_id, DM_TTL);
 }
 
@@ -849,7 +850,10 @@ export async function handleDmCallback(env, cq) {
     return;
   }
   let state = await getDmMenu(env, uid);
-  if (!state || state.msg !== msgId || nowS() > state.created + DM_MAX_LIFE) {
+  // پیام خوش‌آمد (hostMsg) دکمه‌هاش همیشه سر جاشه؛ نتیجه‌ی کلیک‌ها توی یک «پنل» زیرش (msg) میاد
+  const fromHost = !!(state && state.hostMsg && state.hostMsg === msgId);
+  const fromPanel = !!(state && state.msg && state.msg === msgId);
+  if (!state || (!fromHost && !fromPanel) || nowS() > state.created + DM_MAX_LIFE) {
     // منوی قدیمی یا خوابیده: همون پیام به منوی اصلی تازه تبدیل می‌شه (بدون پیام «منقضی»)
     if (!(await dmIsMember(env, uid))) {
       await tryDeleteMessage(env, chatId, msgId);
@@ -872,44 +876,59 @@ export async function handleDmCallback(env, cq) {
   // The webhook already acknowledged d:* before queue/D1 work.
   if (!(await dmIsMember(env, uid))) {
     await tryDeleteMessage(env, chatId, msgId);
+    if (state.msg && state.msg !== msgId) await tryDeleteMessage(env, chatId, state.msg);
     await saveDmMenu(env, uid, null);
     await sendGate(env, chatId, DM_NOT_MEMBER);
     return;
   }
   const data = cq.data || "";
+  const touch = async (next) => {
+    await saveDmMenu(env, uid, { ...next, created: nowS() });
+    if (next.msg) await rememberMsg(env, chatId, next.msg, DM_TTL);
+    if (next.hostMsg) await rememberMsg(env, chatId, next.hostMsg, DM_TTL);
+  };
   if (data === "d:x") {
+    if (fromPanel && state.hostMsg) {
+      // بستن پنل: فقط پنل پاک می‌شه، خوش‌آمد و دکمه‌هاش می‌مونن
+      await tryDeleteMessage(env, chatId, msgId);
+      await touch({ hostMsg: state.hostMsg, msg: null });
+      return;
+    }
     await tryDeleteMessage(env, chatId, msgId);
-    if (state.hostMsg) await tryDeleteMessage(env, chatId, state.hostMsg);
+    if (state.msg && state.msg !== msgId) await tryDeleteMessage(env, chatId, state.msg);
+    if (state.hostMsg && state.hostMsg !== msgId) await tryDeleteMessage(env, chatId, state.hostMsg);
     await saveDmMenu(env, uid, null);
     return;
   }
   if (data === "d:sm") {
     await handleMetroCommand(env, { chat: { id: chatId, type: "private" }, from: cq.from, text: "/metro" });
-    await saveDmMenu(env, uid, { ...state, created: nowS() });
-    await rememberMsg(env, chatId, msgId, DM_TTL);
+    await touch(state);
     return;
   }
   const view = await dmView(env, data);
   if (!view) return;
-  if (state.host) {
-    // اولین جابه‌جایی از منوی خوش‌آمد: متن خوش‌آمد سرِ جاش می‌مونه؛ دکمه‌هاش برداشته و منو زیرش ادامه پیدا می‌کنه
-    try {
-      await tg(env, "editMessageReplyMarkup", { chat_id: chatId, message_id: msgId, reply_markup: { inline_keyboard: [] } });
-    } catch (err) {
-      console.error("dm_unmark", err && err.message ? err.message : "unknown");
+  const payload = { text: view.text, reply_markup: view.markup, disable_web_page_preview: true, ...(view.parse_mode ? { parse_mode: view.parse_mode } : {}) };
+  if (fromHost) {
+    // کلیک روی خوش‌آمد: خوش‌آمد دست نمی‌خوره؛ پنل زیرش ویرایش می‌شه یا (اگه نیست) ساخته می‌شه
+    if (state.msg) {
+      try {
+        await tg(env, "editMessageText", { chat_id: chatId, message_id: state.msg, ...payload });
+        await touch(state);
+        return;
+      } catch (err) {
+        console.error("dm_panel_edit", err && err.message ? err.message : "unknown");
+        await tryDeleteMessage(env, chatId, state.msg);
+      }
     }
-    const sent = await tg(env, "sendMessage", { chat_id: chatId, text: view.text, reply_markup: view.markup, disable_web_page_preview: true, ...(view.parse_mode ? { parse_mode: view.parse_mode } : {}) });
-    await saveDmMenu(env, uid, { msg: sent.message_id, created: nowS(), hostMsg: msgId });
-    await rememberMsg(env, chatId, sent.message_id, DM_TTL);
-    await rememberMsg(env, chatId, msgId, DM_TTL);
+    const sent = await tg(env, "sendMessage", { chat_id: chatId, ...payload });
+    await touch({ hostMsg: msgId, msg: sent.message_id });
     return;
   }
   try {
-    await tg(env, "editMessageText", { chat_id: chatId, message_id: msgId, text: view.text, reply_markup: view.markup, disable_web_page_preview: true, ...(view.parse_mode ? { parse_mode: view.parse_mode } : {}) });
+    await tg(env, "editMessageText", { chat_id: chatId, message_id: msgId, ...payload });
   } catch (err) {
     console.error("dm_edit", err && err.message ? err.message : "unknown");
   }
-  // هر کلیک TTL رو تمدید می‌کنه، ولی بیشتر از سقف عمر منو نمی‌مونه
-  await saveDmMenu(env, uid, { ...state, created: nowS() });
-  await rememberMsg(env, chatId, msgId, DM_TTL);
+  // هر کلیک TTL رو تمدید می‌کنه
+  await touch(state);
 }
