@@ -26,7 +26,7 @@ export const BACKUP_TABLES = [
   "settings", "admins", "admin_roles", "holidays", "events", "metro_versions",
   "resources", "contacts", "course_categories", "jozve_files", "exam_files", "book_files", "course_files", "channel_files", "album_groups", "audit_log",
   "posts", "post_outcomes", "scrape_batches", "scrape_batch_items", "scrape_runs", "scrape_events",
-  "group_files", "group_file_tokens",
+  "group_files", "group_file_tokens", "group_file_backup",
 ];
 
 export async function buildBackup(env) {

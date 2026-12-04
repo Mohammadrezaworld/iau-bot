@@ -25,6 +25,7 @@ const SUITES = [
   "callback_ack_handlers.mjs", // پاسخ زودهنگام callbackهای keyword، holiday و جوزوه
   "event_list_kind.mjs", // لیست رویدادهای ادمین: نوع رویداد تکراری نشان داده نمی‌شه
   "menu_tagged.mjs", // فایل‌های /tag گروه زیر درس در منوی پیوی
+  "tag_backup.mjs", // بکاپ /tag در کانال خصوصی؛ انتقال به iautcloud فقط وقتی پست گروه پاک شده
   "dm_search.mjs", // پیوی: «جزوه X» تایپی → لینک از ایندکس گروه؛ پیدا نشد → منو
   "week_ahead.mjs", // جمعه از ۱۸: /week = هفته‌ی پیش رو؛ نوار پیشرفت ترم
   "parity_tomorrow.mjs", // «فردا هفته فرد؟»: هفته‌ای که فردا در آنه؛ جمعه‌شب هفته‌ی بعد

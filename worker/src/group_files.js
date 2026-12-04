@@ -374,6 +374,7 @@ export async function handleUntagCommand(env, msg, isAdminUser) {
   }
   await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await dropBackup(env, id);
   await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
   return true;
 }
@@ -410,6 +411,8 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   // course هم پر می‌شه چون labelOf اول course رو نشون می‌ده (اسم فایل فینگلیش «madar Electeriki» ضعیف حساب نمی‌شه و جای برچسب رو می‌گرفت)
   const label = String(arg).trim().slice(0, 200);
   await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
+  // بکاپ خصوصی (خطاش جلوی ثبت تگ رو نمی‌گیره؛ کران بعداً دوباره امتحان می‌کنه)
+  try { await ensureBackup(env, id, msg.chat.id, r.message_id); } catch (e) { console.error("tag_backup_error", String(e && e.message || e).slice(0, 200)); }
   await tempAck(env, msg.chat.id, r.message_id, `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}`);
   return true;
 }
@@ -666,4 +669,86 @@ export async function handleJozveBotCallback(env, cq, isOwnerUser) {
   await setJozveBot(env, on);
   await tg(env, "answerCallbackQuery", { callback_query_id: cq.id, text: on ? "روشن شد" : "خاموش شد" });
   return tg(env, "editMessageText", { chat_id: cq.message.chat.id, message_id: cq.message.message_id, ...jozveBotPanel(on) });
+}
+
+// ---- بکاپ فایل‌های تگ‌خورده ----
+// موقع /tag فایل به کانال خصوصی BACKUP_CHANNEL کپی می‌شه (عمومی نمی‌شه).
+// کران دقیقه‌ای هر بار چندتا فایل رو که ۶ ساعت چک نشدن امتحان می‌کنه: یه کپی آزمایشی بی‌صدا به بکاپ و پاک‌کردنش.
+// اگه تلگرام بگه پیام گروه دیگه نیست، فقط همون فایل از بکاپ به کانال عمومی (JOZVE_CHANNEL) کپی می‌شه
+// و ردیف group_files به پیام کانال اشاره می‌کنه، پس دکمه‌ها (گروه، پیوی، منو) خودکار لینک کانال رو می‌دن.
+export const BACKUP_CHECK_EVERY = 6 * 3600;
+export const BACKUP_PER_TICK = 2; // سقف ۵۰ درخواست در هر اجرای Worker رایگان
+function backupChat(env) {
+  const v = String(env.BACKUP_CHANNEL || "").trim();
+  if (!v) return "";
+  return /^\d+$/.test(v) ? `-100${v}` : v; // آیدی بدون -100 هم قبوله
+}
+const GONE_RE = /message to copy not found|message to forward not found|message not found|MESSAGE_ID_INVALID/i;
+
+export async function ensureBackup(env, fileId, chatId, messageId) {
+  const bc = backupChat(env);
+  if (!bc || !fileId) return false;
+  const has = await env.DB.prepare("SELECT file_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
+  if (has) return true;
+  const res = await tg(env, "copyMessage", { chat_id: bc, from_chat_id: String(chatId), message_id: messageId, disable_notification: true });
+  if (!res || !res.message_id) return false;
+  await env.DB.prepare(
+    "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(fileId, String(chatId), messageId, bc, res.message_id, nowS()).run();
+  return true;
+}
+
+async function dropBackup(env, fileId) {
+  const b = await env.DB.prepare("SELECT backup_chat, backup_msg_id FROM group_file_backup WHERE file_id = ?").bind(fileId).first();
+  if (!b) return;
+  try { await tg(env, "deleteMessage", { chat_id: b.backup_chat, message_id: b.backup_msg_id }); } catch {}
+  await env.DB.prepare("DELETE FROM group_file_backup WHERE file_id = ?").bind(fileId).run();
+}
+
+// کران دقیقه‌ای: تگ‌خورده‌های بی‌بکاپ (مثلاً قبل از این قابلیت) بکاپ می‌شن، بعد چندتا پست چک می‌شه
+export async function checkTaggedBackups(env, now = nowS()) {
+  const bc = backupChat(env);
+  if (!bc) return { skipped: true };
+  const out = { backed: 0, checked: 0, moved: 0 };
+  const miss = await env.DB.prepare(
+    "SELECT id, chat_id, message_id FROM group_files WHERE course > '' AND source = 'group' AND id NOT IN (SELECT file_id FROM group_file_backup) LIMIT 1"
+  ).first();
+  if (miss) {
+    try { if (await ensureBackup(env, miss.id, miss.chat_id, miss.message_id)) out.backed++; }
+    catch (e) {
+      // پست قبل از بکاپ پاک شده یا کپی ممنوعه: یه ردیف بی‌بکاپ نمی‌سازیم، فقط لاگ
+      console.error("backup_fill_error", miss.id, String(e && e.message || e).slice(0, 200));
+      if (e && e.refused) await env.DB.prepare(
+        "INSERT OR IGNORE INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc, moved_msg_id) VALUES (?, ?, ?, ?, 0, ?, -1)"
+      ).bind(miss.id, String(miss.chat_id), miss.message_id, bc, now).run();
+    }
+  }
+  const { results } = await env.DB.prepare(
+    "SELECT file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id FROM group_file_backup WHERE moved_msg_id = 0 AND checked_utc < ? ORDER BY checked_utc LIMIT ?"
+  ).bind(now - BACKUP_CHECK_EVERY, BACKUP_PER_TICK).all();
+  for (const b of results) {
+    out.checked++;
+    let gone = false;
+    try {
+      const probe = await tg(env, "copyMessage", { chat_id: b.backup_chat, from_chat_id: b.orig_chat, message_id: b.orig_msg_id, disable_notification: true });
+      if (probe && probe.message_id) { try { await tg(env, "deleteMessage", { chat_id: b.backup_chat, message_id: probe.message_id }); } catch {} }
+    } catch (e) {
+      gone = Boolean(e && e.refused && GONE_RE.test(String(e.message || "")));
+      if (!gone) console.error("backup_probe_error", b.file_id, String(e && e.message || e).slice(0, 200));
+    }
+    if (gone) {
+      const f = await env.DB.prepare("SELECT caption, course FROM group_files WHERE id = ?").bind(b.file_id).first();
+      const label = String((f && (f.course || f.caption)) || "").slice(0, 900);
+      const moved = await tg(env, "copyMessage", { chat_id: String(env.JOZVE_CHANNEL), from_chat_id: b.backup_chat, message_id: b.backup_msg_id, caption: label ? `📚 ${label}` : undefined });
+      if (moved && moved.message_id) {
+        await env.DB.prepare("UPDATE group_files SET source = 'channel', chat_id = ?, message_id = ? WHERE id = ?")
+          .bind(String(env.JOZVE_CHANNEL), moved.message_id, b.file_id).run();
+        await env.DB.prepare("UPDATE group_file_backup SET moved_msg_id = ?, checked_utc = ? WHERE file_id = ?").bind(moved.message_id, now, b.file_id).run();
+        out.moved++;
+        continue;
+      }
+    }
+    await env.DB.prepare("UPDATE group_file_backup SET checked_utc = ? WHERE file_id = ?").bind(now, b.file_id).run();
+  }
+  return out;
 }
