@@ -58,7 +58,7 @@ const isJozveWord = (w) => w.startsWith("جزو");
 // عدد چسبیده («os2») جدا می‌شه: «سیستم عامل 2».
 const ALIASES = [
   ["os|operating system|operating systems", "سیستم عامل"],
-  ["ds|data structure|data structures|ساختمان داده ها|ساختمان دادها", "ساختمان داده"],
+  ["ds|data structure|data structures|ساختمان داده ها|ساختمان دادها|داده ساختارها|داده ساختار ها|داده ساختار|ساختارهای داده|ساختار های داده|ساختار داده ها|ساختار داده", "ساختمان داده"],
   ["db|database|databases|دیتابیس|دیتا بیس", "پایگاه داده"],
   ["ai|artificial intelligence", "هوش مصنوعی"],
   ["ریاضیات گسسته|ریاضی گسسته|ساختمان های گسسته|ساختمانهای گسسته|ساختمان گسسته|discrete|discrete math", "گسسته"],

@@ -212,6 +212,7 @@ ok("download-copy suffix (1) is not a course number", !G.fileTokens({ file_name:
 ok("OS in a request means سیستم عامل", eq(G.parseJozveRequest("جزوه OS کسی داره؟"), ["سیستم", "عامل"]));
 ok("os2.pdf is indexed as سیستم عامل 2", eq(G.fileTokens({ file_name: "os2.pdf", caption: "" }), ["سیستم", "عامل", "2"]));
 ok("ریاضیات گسسته and ساختمان‌های گسسته both mean گسسته", eq(G.tokensOf("ریاضیات گسسته"), ["گسسته"]) && eq(G.tokensOf("ساختمان‌های گسسته"), ["گسسته"]));
+ok("داده ساختار and ساختار داده mean ساختمان داده", eq(G.tokensOf("داده‌ساختارها"), ["ساختمان", "داده"]) && eq(G.tokensOf("داده ساختار"), ["ساختمان", "داده"]) && eq(G.tokensOf("ساختارهای داده"), ["ساختمان", "داده"]));
 ok("DS, database and AI aliases", eq(G.tokensOf("DS"), ["ساختمان", "داده"]) && eq(G.tokensOf("دیتابیس"), ["پایگاه", "داده"]) && eq(G.tokensOf("AI"), ["هوش", "مصنوعی"]));
 ok("زبان ماشین no longer matches نظریه زبان و ماشین", !G.tokensOf("نظریه زبان‌ها و ماشین‌ها").includes("ماشین"));
 ok("alias does not touch words that only start with it (ostad)", G.tokensOf("ostad").includes("ostad"));
