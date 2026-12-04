@@ -2,7 +2,7 @@
 import { sendMessage, sendJsonDocument, sendHtml } from "./telegram.js";
 import { isAdmin, isOwner, audit, buildBackup, statusText, logText, getRole } from "./admin.js";
 import { answerPublic, getSetting, sendCachedAnswer, buildAnswer } from "./public.js";
-import { tehranToday } from "./calendar.js";
+import { tehranToday, weekAheadNow } from "./calendar.js";
 import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
@@ -54,7 +54,7 @@ async function runPublicFresh(env, chatId, cmd) {
   if (cmd === "/links") return tg(env, "sendMessage", { chat_id: chatId, text: await publicResources(env), disable_web_page_preview: true });
   if (cmd === "/events") return sendMessage(env, chatId, await publicEvents(env));
   const startIso = await getSetting(env, "semester_start", "2026-09-12");
-  return tg(env, "sendMessage", { chat_id: chatId, text: buildAnswer(cmd, startIso, tehranToday()), disable_web_page_preview: true });
+  return tg(env, "sendMessage", { chat_id: chatId, text: buildAnswer(cmd, startIso, tehranToday(), { ahead: weekAheadNow() }), disable_web_page_preview: true });
 }
 
 const DM_WELCOME = [

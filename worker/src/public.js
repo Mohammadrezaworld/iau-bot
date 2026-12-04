@@ -2,7 +2,7 @@
 // پاسخ‌ها کش می‌شن (روز + متن)؛ سؤال تکراری با ریپلای به پاسخ اصلی جواب داده می‌شه.
 import { tg } from "./telegram.js";
 import {
-  tehranToday, weekIndex, parityOf, rangeText, endOfClasses, daysBetween, faDate, faNum, addDays, WEEKS,
+  tehranToday, weekIndex, parityOf, rangeText, endOfClasses, daysBetween, faDate, faNum, addDays, WEEKS, weekAheadNow, termProgress,
 } from "./calendar.js";
 
 const nowUtc = () => Math.floor(Date.now() / 1000);
@@ -35,8 +35,10 @@ export async function getSetting(env, key, fallback = null) {
   return row ? row.value : fallback;
 }
 
-export function buildAnswer(cmd, startIso, today) {
-  const idx = weekIndex(startIso, today);
+// opts.ahead: جمعه‌عصر، /week هفته‌ی پیش رو رو می‌گه (درصد ترم از امروز حساب می‌شه)
+export function buildAnswer(cmd, startIso, today, opts = {}) {
+  const ahead = cmd === "/week" && !!opts.ahead;
+  const idx = weekIndex(startIso, ahead ? addDays(today, 1) : today);
   const before = daysBetween(today, startIso) > 0;
 
   if (cmd === "/left") {
@@ -64,9 +66,16 @@ export function buildAnswer(cmd, startIso, today) {
   }
 
   // /week
-  if (before) return `ترم هنوز شروع نشده. شروع کلاس‌ها: ${faDate(startIso)}.`;
+  if (ahead && daysBetween(addDays(today, 1), startIso) > 0) return `ترم هنوز شروع نشده. شروع کلاس‌ها: ${faDate(startIso)}.`;
+  if (!ahead && before) return `ترم هنوز شروع نشده. شروع کلاس‌ها: ${faDate(startIso)}.`;
   if (idx === null) return "کلاس‌های این ترم تمام شده.";
-  return `هفته ${faNum(idx)} — ${parityOf(idx)}\n${rangeText(startIso, idx)}`;
+  const head = ahead ? `هفته‌ی پیش رو: هفته ${faNum(idx)} — ${parityOf(idx)}` : `هفته ${faNum(idx)} — ${parityOf(idx)}`;
+  const lines = [head, rangeText(startIso, idx)];
+  if (!before) {
+    const p = termProgress(startIso, today);
+    lines.push(`پیشرفت ترم: ${p.bar} ${faNum(p.pct)}٪`);
+  }
+  return lines.join("\n");
 }
 
 async function sendFresh(env, chatId, text, replyTo = null) {
@@ -135,6 +144,6 @@ export const asksTomorrow = (text) => /(?:^|\s)فردا(?=\s|$|[؟?!.،,])/.test
 export async function answerPublic(env, chatId, cmd, replyTo = null, dayOffset = 0) {
   const startIso = await getSetting(env, "semester_start", "2026-09-12");
   const target = dayOffset ? addDays(tehranToday(), dayOffset) : tehranToday();
-  const text = buildAnswer(cmd, startIso, target);
+  const text = buildAnswer(cmd, startIso, target, { ahead: !dayOffset && weekAheadNow() });
   return sendCachedAnswer(env, chatId, `${cmd}|${target}`, text, () => sendFresh(env, chatId, text, replyTo), replyTo);
 }
