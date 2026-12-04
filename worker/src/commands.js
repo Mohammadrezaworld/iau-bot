@@ -1,7 +1,8 @@
 // دستورهای ادمین در DM. کاربرهای عادی در DM هیچ پاسخی نمی‌گیرن.
 import { sendMessage, sendJsonDocument, sendHtml } from "./telegram.js";
 import { isAdmin, isOwner, audit, buildBackup, statusText, logText, getRole } from "./admin.js";
-import { answerPublic, getSetting, sendCachedAnswer } from "./public.js";
+import { answerPublic, getSetting, sendCachedAnswer, buildAnswer } from "./public.js";
+import { tehranToday } from "./calendar.js";
 import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
@@ -47,6 +48,15 @@ export async function runPublic(env, chatId, cmd, replyTo = null, dayOffset = 0)
   return answerPublic(env, chatId, cmd, replyTo, dayOffset);
 }
 
+// پیوی: هر بار جواب تازه (کش «جواب بالاست ↑» مال گروهه)
+async function runPublicFresh(env, chatId, cmd) {
+  if (cmd === "/call") return sendHtml(env, chatId, await publicContacts(env));
+  if (cmd === "/links") return tg(env, "sendMessage", { chat_id: chatId, text: await publicResources(env), disable_web_page_preview: true });
+  if (cmd === "/events") return sendMessage(env, chatId, await publicEvents(env));
+  const startIso = await getSetting(env, "semester_start", "2026-09-12");
+  return tg(env, "sendMessage", { chat_id: chatId, text: buildAnswer(cmd, startIso, tehranToday()), disable_web_page_preview: true });
+}
+
 const DM_WELCOME = [
   "سلام، خوش اومدی 👋",
   "جزوه، نمونه‌سوال، تقویم ترم، مترو و بقیه‌ی خدمات گروه اینجاست تا گروه شلوغ نشه.",
@@ -74,7 +84,7 @@ export async function handleDmUser(env, msg) {
   // /updates در پیوی نیست: برای کاربر لازم نیست وضعیت بررسی کانال‌ها رو بخونه
   if (PUBLIC_CMDS.includes(cmd) && cmd !== "/updates") {
     if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
-    return runPublic(env, chatId, cmd);
+    return runPublicFresh(env, chatId, cmd);
   }
   // متن عادی (نه دستور) بی‌جواب نمی‌مونه: منو دوباره باز می‌شه. دستورهای ناشناخته/ادمینی بی‌صدا می‌مونن.
   if (msg.text && !msg.text.trim().startsWith("/")) return openDmMenu(env, uid, DM_UNKNOWN);
@@ -165,7 +175,8 @@ export async function handleAdminMessage(env, message) {
     return;
   }
 
-  if (PUBLIC_CMDS.includes(cmd)) return runPublic(env, chatId, cmd);
+  // ادمین در پیوی: جواب تازه، بدون «جواب بالاست ↑» (/updates متن وضعیت خودش رو داره)
+  if (PUBLIC_CMDS.includes(cmd)) return cmd === "/updates" ? runPublic(env, chatId, cmd) : runPublicFresh(env, chatId, cmd);
   // /start و /menu برای ادمین: منوی دکمه‌ای ادمین؛ /jozve: منوی جزوه‌ها (همون مسیر کاربر عادی)
   if (cmd === "/start" || cmd === "/menu") return adminMenu(env, chatId, userId, await isOwner(env, userId));
   if (cmd === "/jozve") return openDmMenu(env, userId);
