@@ -53,10 +53,42 @@ function stem(w) {
 
 const isJozveWord = (w) => w.startsWith("جزو");
 
+// جدول مخفف و هم‌معنی درس‌ها: هم روی پرسش و هم روی اسم/کپشن فایل اجرا می‌شه،
+// پس «جزوه OS» به فایل «سیستم عامل» می‌رسه. ورودی‌ها روی متن یکسان‌شده (normFa) هستن؛ ترتیب مهمه.
+// عدد چسبیده («os2») جدا می‌شه: «سیستم عامل 2».
+const ALIASES = [
+  ["os|operating system|operating systems", "سیستم عامل"],
+  ["ds|data structure|data structures|ساختمان داده ها|ساختمان دادها", "ساختمان داده"],
+  ["db|database|databases|دیتابیس|دیتا بیس", "پایگاه داده"],
+  ["ai|artificial intelligence", "هوش مصنوعی"],
+  ["ریاضیات گسسته|ریاضی گسسته|ساختمان های گسسته|ساختمانهای گسسته|ساختمان گسسته|discrete|discrete math", "گسسته"],
+  ["نظریه زبان ها و ماشین|نظریه زبانها و ماشین|نظریه زبان و ماشین|نظریه زبان ها|نظریه زبانها|اتوماتا|automata|toc", "نظریه زبان"],
+  ["differential equations", "معادلات دیفرانسیل"],
+  ["ریاضیات", "ریاضی"],
+  ["computer architecture|memari", "معماری کامپیوتر"],
+  ["ریز پردازنده|میکروپروسسور|microprocessor|micro", "ریزپردازنده"],
+  ["logic circuit|logic circuits|digital logic", "مدار منطقی"],
+  ["algorithm|algorithms|algo", "الگوریتم"],
+  ["advanced programming", "برنامه نویسی پیشرفته"],
+  ["signal|signals", "سیگنال"],
+  ["network|networks|networking", "شبکه"],
+  ["statistics|probability", "آمار"],
+  ["physics", "فیزیک"],
+  ["electronic|electronics", "الکترونیک"],
+  ["assembly", "اسمبلی"],
+  ["python", "پایتون"],
+].map(([from, to]) => [new RegExp(`(?<= )(?:${from.split("|").map((a) => normFa(a)).join("|")})(?: ?(\\d))?(?= )`, "g"), normFa(to)]);
+export function canonFa(text) {
+  let t = ` ${normFa(text)} `;
+  for (const [re, to] of ALIASES) t = t.replace(re, (_, d) => (d ? `${to} ${d}` : to));
+  return t.trim();
+}
+
 // توکن‌های قابل جستجو: بدون کلمه‌های بی‌اثر، «جزوه»، و کلمه‌های تک‌حرفی
-export function tokensOf(text) {
+// canon=false: بدون جدول مخفف (برای تشخیص اسم فایل نامفهوم؛ «os2.pdf» اسم واضحی نیست)
+export function tokensOf(text, canon = true) {
   const out = [];
-  for (const raw of normFa(text).split(" ")) {
+  for (const raw of (canon ? canonFa(text) : normFa(text)).split(" ")) {
     // عدد تک‌رقمی («ریاضی ۲») نگه داشته می‌شه؛ حرف تنها نه
     if ((raw.length < 2 && !/^\d$/.test(raw)) || STOP_WORDS.has(raw) || isJozveWord(raw)) continue;
     const w = stem(raw);
@@ -108,7 +140,7 @@ export function fileTokens(f) {
 const GENERIC = new Set(["scan", "scanned", "img", "image", "doc", "document", "file", "new", "final", "copy", "photo", "camscanner",
   "telegram", "whatsapp", "untitled", "download", "اسکن", "فایل", "جدید", "نسخه", "عکس", "کپی"]);
 export function weakFileName(name) {
-  return !tokensOf(String(name || "").replace(/\.[a-z0-9]{1,5}$/i, ""))
+  return !tokensOf(String(name || "").replace(/\.[a-z0-9]{1,5}$/i, ""), false)
     .some((t) => (t.match(/\p{L}/gu) || []).length >= 3 && !GENERIC.has(t.replace(/\d+$/, "")));
 }
 

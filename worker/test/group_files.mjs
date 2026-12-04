@@ -208,6 +208,18 @@ ok("a long first caption line (book blurb) is not searchable", !G.fileTokens({ f
 ok("a short caption title is still searchable", G.fileTokens({ file_name: "a.pdf", caption: "جزوه شبکه استاد نوری" }).includes("شبکه"));
 ok("download-copy suffix (1) is not a course number", !G.fileTokens({ file_name: "جزوه+ریاضی+2 (1).pdf", caption: "" }).includes("1") && G.fileTokens({ file_name: "ریاضی (1).pdf", caption: "" }).includes("ریاضی"));
 
+// جدول مخفف و هم‌معنی: روی پرسش و فایل هر دو اجرا می‌شه
+ok("OS in a request means سیستم عامل", eq(G.parseJozveRequest("جزوه OS کسی داره؟"), ["سیستم", "عامل"]));
+ok("os2.pdf is indexed as سیستم عامل 2", eq(G.fileTokens({ file_name: "os2.pdf", caption: "" }), ["سیستم", "عامل", "2"]));
+ok("ریاضیات گسسته and ساختمان‌های گسسته both mean گسسته", eq(G.tokensOf("ریاضیات گسسته"), ["گسسته"]) && eq(G.tokensOf("ساختمان‌های گسسته"), ["گسسته"]));
+ok("DS, database and AI aliases", eq(G.tokensOf("DS"), ["ساختمان", "داده"]) && eq(G.tokensOf("دیتابیس"), ["پایگاه", "داده"]) && eq(G.tokensOf("AI"), ["هوش", "مصنوعی"]));
+ok("زبان ماشین no longer matches نظریه زبان و ماشین", !G.tokensOf("نظریه زبان‌ها و ماشین‌ها").includes("ماشین"));
+ok("alias does not touch words that only start with it (ostad)", G.tokensOf("ostad").includes("ostad"));
+ok("an alias does not make a file name look clear for its label", G.weakFileName("os2.pdf"));
+await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 820, file_name: "سیستم عامل جلسه ۳.pdf", caption: "", file_key: "k820", date_utc: 1 });
+sent.length = 0; await text(318, "جزوه OS کسی داره؟", 4018);
+ok("a request for OS finds the سیستم عامل file", replies()[0]?.reply_markup?.inline_keyboard?.some((r) => r[0].url === "https://t.me/c/555/820"));
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));
