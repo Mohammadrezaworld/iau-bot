@@ -312,6 +312,12 @@ ok("parity question still answered", replies().some((x) => /هفته/.test(x.tex
   const ds = await names("جزوه ساختمان داده کسی داره؟");
   ok("same button label shown once, notes before exam samples", ds.length === 2 && ds[1] === "نمونه سوال ساختمان داده.pdf");
   ok("نمونه سوال puts exam samples first", (await names("نمونه سوال ساختمان داده کسی داره؟"))[0] === "نمونه سوال ساختمان داده.pdf");
+  ok("official curriculum names match everyday names", [
+    ["برنامه‌سازی پیشرفته", "برنامه نویسی پیشرفته"], ["مدارهای الکتریکی و الکترونیکی", "مدار الکتریکی"],
+    ["داده‌کاوی", "data mining"], ["شبکه‌های کامپیوتری", "شبکه"], ["طراحی سیستم‌های دیجیتال", "سیستم دیجیتال"],
+    ["آمار و احتمال مهندسی", "آمار"], ["مبانی کامپیوتر و برنامه‌سازی", "مبانی برنامه نویسی"],
+  ].every(([x, y]) => eq(G.tokensOf(x), G.tokensOf(y))));
+  ok("آز سخت افزار is the hardware lab", eq(G.parseJozveRequest("جزوه آز سخت افزار کسی داره؟"), ["ازمایشگاه", "سخت", "افزار"]));
   ok("riazi1 / fizik2 file names map to the Persian course", eq(G.tokensOf("riazi1 fizik2"), ["ریاضی", "1", "فیزیک", "2"]));
 }
 
