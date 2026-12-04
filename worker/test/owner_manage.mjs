@@ -9,6 +9,7 @@ const { webhookSecret } = await import(WORKER + "src/telegram.js");
 const { ADMIN_MENU } = await import(WORKER + "src/admin_menu.js");
 const { buildCaption } = await import(WORKER + "src/content_admin.js");
 const { parseCaption } = await import(WORKER + "src/jozve.js");
+const { indexChannelFile, indexFile, dmSearchRows, tokensOf } = await import(WORKER + "src/group_files.js");
 const raw = new DatabaseSync(":memory:");
 raw.exec(readFileSync(WORKER + "schema.sql", "utf8"));
 const db = {
@@ -45,6 +46,20 @@ for (let i = 1; i <= 20; i++) {
 }
 raw.exec("INSERT INTO book_files (course,professor,title,file_name,file_size,channel_msg_id,created_utc) VALUES ('جبر خطی','استرنگ','','b.pdf',1,300,1)");
 raw.exec("INSERT INTO course_categories (course,category) VALUES ('درس 20','دروس پایه')");
+
+// ایندکس جستجو: دو پست کانال (درس 20 → پیام 120، درس 5 → پیام 105) + فایل‌های گروه با همون شماره‌ی پیام در گروه
+for (const n of [20, 5]) {
+  const r = raw.prepare("SELECT course, professor, title, file_name, channel_msg_id, created_utc FROM jozve_files WHERE course = ?").get(`درس ${n}`);
+  await indexChannelFile(env, r, "جزوه");
+  await indexFile(env, { source: "group", chat_id: "-100555", message_id: 100 + n, file_name: `group${n}.pdf`, caption: `جزوه درس ${n} استاد احمدی گروه`, file_key: `gk${n}`, date_utc: 1 });
+}
+raw.exec("INSERT INTO group_file_backup (file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id, checked_utc) SELECT id, chat_id, message_id, '-100777', 55, 1 FROM group_files WHERE source = 'channel' AND message_id = 105");
+const chIdx = (m) => raw.prepare("SELECT id, caption, course, professor FROM group_files WHERE source = 'channel' AND chat_id = ? AND message_id = ?").get(CH, m);
+const grpSnap = () => JSON.stringify(raw.prepare("SELECT f.*, (SELECT group_concat(token, ',') FROM (SELECT token FROM group_file_tokens t WHERE t.file_id = f.id ORDER BY token)) toks FROM group_files f WHERE source = 'group' ORDER BY id").all());
+const grpBefore = grpSnap();
+const urls = async (q) => ((await dmSearchRows(env, q)) || []).flat().map((b) => b.url);
+const tokOf = (id) => raw.prepare("SELECT token FROM group_file_tokens WHERE file_id = ?").all(id).map((r) => r.token);
+const canon = (w) => tokensOf(w)[0];
 
 let fails = 0; const ok = (n, c) => { console.log((c ? "PASS " : "FAIL ") + n); if (!c) fails++; };
 let uid = 7000;
@@ -115,10 +130,17 @@ sent.length = 0; await dm(OWNER, "استاد کریمی");
 ok("edit updates the DB row", raw.prepare("SELECT professor FROM jozve_files WHERE id = ?").get(id20).professor === "استاد کریمی");
 const cap = calls("editMessageCaption")[0];
 ok("edit calls editMessageCaption on the channel post in the existing format", cap && String(cap.chat_id) === CH && cap.message_id === 120 && cap.caption === "درس 20 | استاد کریمی | فصل اول");
+const ix20 = chIdx(120);
+ok("edit: group index caption updated in the indexer's format", ix20 && ix20.caption === "جزوه درس 20 استاد کریمی فصل اول" && ix20.course === "" && ix20.professor === "");
+ok("edit: removed word dropped from tokens, new word added", !tokOf(ix20.id).includes(canon("احمدی")) && tokOf(ix20.id).includes(canon("کریمی")) && tokOf(ix20.id).includes(canon("f20")));
+ok("edit: DM search for the new word finds the channel post", (await urls("کریمی")).includes("https://t.me/iautcloud/120"));
+const oldHits = await urls("احمدی");
+ok("edit: DM search for the removed word no longer finds it (other posts still do)", !oldHits.includes("https://t.me/iautcloud/120") && !(await urls("f20 احمدی")).includes("https://t.me/iautcloud/120") && oldHits.includes("https://t.me/iautcloud/105") && oldHits.includes("https://t.me/c/555/120"));
 ok("edit shows the updated item", /استاد: استاد کریمی/.test(lastView().text) && /ویرایش شد/.test(lastView().text));
 ok("edit session cleared", !raw.prepare("SELECT 1 FROM admin_sessions").get());
 // نام درس: دسته‌ی قبلی همراهش می‌ره
 sent.length = 0; await cb(OWNER, `cm:e:n:${id20}:c`); await dm(OWNER, "ریاضی ۱");
+ok("course rename re-indexes: «ریاضی» finds the post", (await urls("جزوه ریاضی")).includes("https://t.me/iautcloud/120") && chIdx(120).caption === "جزوه ریاضی ۱ استاد کریمی فصل اول");
 ok("course rename keeps its category", raw.prepare("SELECT category FROM course_categories WHERE course = 'ریاضی ۱'").get()?.category === "دروس پایه" && calls("editMessageCaption")[0]?.caption === "ریاضی ۱ | استاد کریمی | فصل اول");
 // مقدار نامعتبر: پیام خطا، DB دست‌نخورده، جلسه می‌مونه
 sent.length = 0; await cb(OWNER, `cm:e:n:${id20}:p`); await dm(OWNER, "الف | ب");
@@ -133,6 +155,7 @@ fail.caption = true; sent.length = 0;
 await cb(OWNER, `cm:e:n:${id20}:t`); await dm(OWNER, "فصل دوم");
 fail.caption = false;
 ok("caption edit failure: DB still updated and owner told briefly", raw.prepare("SELECT title FROM jozve_files WHERE id = ?").get(id20).title === "فصل دوم" && /کپشن پست کانال عوض نشد/.test(lastView().text));
+ok("caption edit failure: group index still follows the DB", chIdx(120).caption === "جزوه ریاضی ۱ استاد کریمی فصل دوم" && tokOf(chIdx(120).id).includes(canon("دوم")) && !tokOf(chIdx(120).id).includes(canon("اول")));
 // دسته: course_categories عوض می‌شه، کپشن نه
 sent.length = 0; await cb(OWNER, `cm:e:n:${id20}:g`); await dm(OWNER, "دروس عمومی");
 ok("category edit updates course_categories without touching the caption", raw.prepare("SELECT category FROM course_categories WHERE course = 'ریاضی ۱'").get().category === "دروس عمومی" && calls("editMessageCaption").length === 0);
@@ -154,6 +177,11 @@ ok("«انصراف» returns to the item, nothing deleted", /درس: درس 5/.t
 sent.length = 0; await cb(OWNER, `cm:y:n:${id5}`);
 ok("confirm deletes the DB row", !raw.prepare("SELECT 1 FROM jozve_files WHERE id = ?").get(id5));
 ok("confirm deletes the channel post", calls("deleteMessage").some((x) => String(x.chat_id) === CH && x.message_id === 105));
+ok("delete: channel post's group_files row is gone", !chIdx(105));
+ok("delete: no orphan tokens left", raw.prepare("SELECT COUNT(*) n FROM group_file_tokens WHERE file_id NOT IN (SELECT id FROM group_files)").get().n === 0);
+ok("delete: its backup row is dropped", raw.prepare("SELECT COUNT(*) n FROM group_file_backup").get().n === 0);
+ok("delete: DM search no longer returns the dead link", !(await urls("احمدی")).includes("https://t.me/iautcloud/105"));
+ok("group-sourced rows and tokens untouched by DM edit/delete", grpSnap() === grpBefore && (await urls("احمدی گروه")).includes("https://t.me/c/555/105"));
 ok("delete is audited", !!raw.prepare("SELECT 1 FROM audit_log WHERE action = 'content_remove'").get());
 
 // ۹. افزودن: فایل → فیلدها → خلاصه → ثبت → copyMessage به کانال + ثبت در جدول + ایندکس جستجو
@@ -177,6 +205,7 @@ const newMsg = raw.prepare("SELECT channel_msg_id, file_name, file_size FROM boo
 ok("add indexes the row via the channel-post path", newMsg && newMsg.file_name === "linear.pdf" && newMsg.file_size === 5000);
 ok("channel_msg_id = copied message id", newMsg && calls("copyMessage").length === 1 && sent.some((x) => x.m === "sendMessage" && String(x.chat_id) === CH && /ثبت شد \(کتاب\)/.test(x.text)));
 ok("add also feeds the group search index (as a channel post)", !!raw.prepare("SELECT 1 FROM group_files WHERE source = 'channel' AND chat_id = ? AND message_id = ?").get(CH, newMsg.channel_msg_id));
+ok("add: the new post is findable by DM search", (await urls("کتاب مونتگومری")).includes(`https://t.me/iautcloud/${newMsg.channel_msg_id}`));
 ok("files only go to the channel (no copy/send of the file elsewhere)", calls("copyMessage").every((x) => String(x.chat_id) === CH) && !sent.some((x) => ["sendDocument", "sendPhoto", "forwardMessage"].includes(x.m)));
 ok("owner sees the new item", /منتشر و ثبت شد/.test(lastView().text) && /آمار مهندسی/.test(lastView().text));
 ok("add session cleared", !raw.prepare("SELECT 1 FROM admin_sessions").get());
@@ -197,6 +226,13 @@ ok("/cancel during add clears the session, nothing posted", !raw.prepare("SELECT
 // «انصراف» دکمه‌ای وسط افزودن
 await cb(OWNER, "cm:a:h"); sent.length = 0; await cb(OWNER, "cm:c");
 ok("«انصراف» button clears the add session", !raw.prepare("SELECT 1 FROM admin_sessions").get() && /لغو شد/.test(lastView().text));
+
+// ۱۱. /jozve_remove: ردیف فهرست + ایندکس جستجو (پیام کانال می‌مونه)
+const phys = raw.prepare("SELECT id, channel_msg_id FROM jozve_files WHERE course = 'فیزیک ۱'").get();
+ok("/jozve_remove setup: the added note is indexed", !!chIdx(phys.channel_msg_id));
+sent.length = 0; await cb(OWNER, `jrm:y:${phys.id}`);
+ok("/jozve_remove deletes the row and its search index entry, keeps the channel post", !raw.prepare("SELECT 1 FROM jozve_files WHERE id = ?").get(phys.id) && !chIdx(phys.channel_msg_id) && raw.prepare("SELECT COUNT(*) n FROM group_file_tokens WHERE file_id NOT IN (SELECT id FROM group_files)").get().n === 0 && calls("deleteMessage").every((x) => x.message_id !== phys.channel_msg_id));
+ok("group-sourced rows still untouched at the end", grpSnap() === grpBefore);
 
 // ۱۰. کپشن ساخته‌شده همون فرمتیه که پارسر کانال می‌خونه
 const roundTrip = [["note", { course: "ریاضی", professor: "احمدی", title: "فصل ۱" }], ["exam", { course: "ریاضی", professor: "احمدی", title: "۱۴۰۴" }], ["course", { course: "پایتون", professor: "رضایی" }], ["channel", { course: "ریاضیات", professor: "ترجمه" }]];

@@ -628,6 +628,40 @@ export async function indexChannelFile(env, row, kindLabel) {
   });
 }
 
+// ردیف ایندکس یک پست کانال جزوه (فقط source='channel'؛ ردیف‌های گروه و /tag دست نمی‌خورن)
+async function channelIndexId(env, channelMsgId) {
+  if (!env.JOZVE_CHANNEL || !Number.isSafeInteger(Number(channelMsgId))) return null;
+  const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ? AND source = 'channel'")
+    .bind(String(env.JOZVE_CHANNEL), Number(channelMsgId)).first();
+  return row ? row.id : null;
+}
+
+// حذف پست کانال از ایندکس جستجو (حذف از پیوی مالک و /jozve_remove): ردیف، کلمه‌ها و بکاپ احتمالی
+export async function dropChannelIndex(env, channelMsgId) {
+  const id = await channelIndexId(env, channelMsgId);
+  if (!id) return false;
+  await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
+  await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await dropBackup(env, id);
+  return true;
+}
+
+// ویرایش فیلدهای پست کانال از پیوی: کپشن ایندکس به همون فرمت indexChannelFile و کلمه‌ها از نو با fileTokens
+// (course و professor برای ردیف‌های کانال خالی می‌مونن، مثل ثبت اول)
+export async function syncChannelIndex(env, row, kindLabel) {
+  const id = await channelIndexId(env, row.channel_msg_id);
+  if (!id) return false;
+  const caption = [kindLabel, row.course, row.professor, row.title].filter(Boolean).join(" ").slice(0, 1000);
+  const cur = await env.DB.prepare("SELECT file_name FROM group_files WHERE id = ?").bind(id).first();
+  const tokens = fileTokens({ file_name: (cur && cur.file_name) || row.file_name || "", caption });
+  await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(caption, id).run();
+  await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
+  for (const t of tokens) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, id).run();
+  }
+  return true;
+}
+
 // بازسازی ایندکس کانال (جدول‌های کوچک و محدود جزوه و نمونه‌سوال؛ فقط مالک)
 export async function reindexChannel(env) {
   let n = 0;

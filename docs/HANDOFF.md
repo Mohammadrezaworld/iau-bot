@@ -102,5 +102,5 @@
 - ویرایش: مقدار تازه با پیام بعدی؛ DB + `editMessageCaption` پست کانال با همون فرمت کپشن (شکست کپشن = DB به‌روز و پیام کوتاه). دسته مال درسه (course_categories)، کپشن رو عوض نمی‌کنه. `/cancel` لغو.
 - حذف: «بله، حذف» → حذف ردیف + `deleteMessage` پست کانال (خطا نادیده).
 - افزودن: فایل (سند یا عکس؛ مسیر کانال فقط همین دو رو قبول می‌کنه) → فیلدها → «ثبت» → `copyMessage` از پیوی مالک به JOZVE_CHANNEL با کپشن ساخته‌شده (claimExternal/finishExternal) → `handleJozvePost` مستقیم با پیام ساخته‌شده (ربات پست خودش رو به‌صورت channel_post نمی‌گیره).
-- عمداً دست‌نخورده: group_files/تگ. ویرایش و حذف از پیوی ایندکس جستجوی گروه (ردیف source='channel') رو به‌روز یا پاک نمی‌کنن (مثل /jozve_remove فعلی).
+- ایندکس جستجو: ویرایش از پیوی کپشن ردیف source='channel' همون پست (chat_id = JOZVE_CHANNEL، message_id = پست) رو به همون فرمت indexChannelFile می‌سازه و کلمه‌هاش رو با fileTokens از نو می‌سازه (`syncChannelIndex`)؛ حذف از پیوی و /jozve_remove ردیف، کلمه‌ها و ردیف group_file_backup احتمالی رو پاک می‌کنن (`dropChannelIndex`). افزودن از مسیر handleJozvePost ایندکس می‌شه. ردیف‌های source='group' و /tag دست‌نخورده. ویرایشِ پستی که ردیف ایندکس نداره (مثلاً کتاب قدیمی قبل از ایندکس) ردیف تازه نمی‌سازه.
 - تست: `worker/test/owner_manage.mjs`؛ ایندکس‌ها در `d1_indexes.mjs`. merge و deploy: انجام نشده.

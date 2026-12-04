@@ -13,6 +13,7 @@ import {
   TABLE, LABEL, TITLE, EMPTY, EXAM_WORD, MAX_NAME_BYTES, MAX_CATEGORY_BYTES, DEFAULT_CATEGORY,
   parseCaption, handleJozvePost,
 } from "./jozve.js";
+import { dropChannelIndex, syncChannelIndex } from "./group_files.js";
 
 const PAGE = 8;
 const FIRST_PAGE = 9007199254740991; // «همه‌ی شناسه‌ها کوچک‌تر از این» = صفحه‌ی اول (جدیدترین‌ها)
@@ -252,6 +253,8 @@ async function applyEdit(env, chatId, userId, kind, id, field, text) {
     const check = parseCaption(buildCaption(kind, next));
     if (check.error) { await tg(env, "sendMessage", { chat_id: chatId, text: `${check.error} دوباره بفرست (یا /cancel).` }); return true; }
     await env.DB.prepare(`UPDATE ${TABLE[kind]} SET ${field} = ? WHERE id = ?`).bind(c.value, id).run();
+    // ایندکس جستجوی گروه/پیوی هم همون کلمه‌های تازه رو بگیره (کلمه‌های قبلی دیگه پیدا نشن)؛ خطاش ویرایش رو خراب نکنه
+    await syncChannelIndex(env, next, LABEL[kind]).catch((err) => console.error("cm_index", err && err.message ? err.message : "unknown"));
     // تغییر نام درس: دسته‌ی قبلی همراهش می‌ره (اگه درس تازه دسته نداره)
     if (field === "course" && HAS_CATEGORY.has(kind) && c.value !== row.course) {
       const oldCat = await categoryOfCourse(env, row.course);
@@ -378,6 +381,8 @@ export async function handleContentCallback(env, cq, ctx = null) {
     const back = { inline_keyboard: [[{ text: "بازگشت", callback_data: `cm:lb:${LETTER[kind]}:${FIRST_PAGE}` }]] };
     if (!row) return show(env, chatId, msgId, { text: "این مورد دیگه نیست.", markup: back });
     await env.DB.prepare(`DELETE FROM ${TABLE[kind]} WHERE id = ?`).bind(id).run();
+    // لینک مرده توی جستجوی گروه و پیوی نمونه
+    await dropChannelIndex(env, row.channel_msg_id).catch((err) => console.error("cm_index", err && err.message ? err.message : "unknown"));
     await tryDeleteMessage(env, env.JOZVE_CHANNEL, row.channel_msg_id); // خطا (پست قبلاً پاک شده و…) نادیده گرفته می‌شه
     await audit(env, userId, "content_remove", `${TABLE[kind]}:${id}:${row.channel_msg_id}`);
     return show(env, chatId, msgId, { text: `🗑 حذف شد: ${itemLabel(kind, row)}`, markup: back });

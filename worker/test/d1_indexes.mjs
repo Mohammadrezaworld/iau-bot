@@ -64,6 +64,21 @@ for (const t of ["jozve_files", "exam_files", "book_files", "course_files", "cha
   };
   for (const [name, p] of Object.entries(q)) ok(`content manage ${t} ${name} uses an index (no SCAN)`, !p.includes("SCAN") && /SEARCH|PRIMARY KEY|INDEX/.test(p));
 }
+// هم‌سان‌سازی ایندکس جستجو با ویرایش/حذف از پیوی و /jozve_remove (group_files.js: channelIndexId، dropChannelIndex، syncChannelIndex)
+const chix = plan("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ? AND source = 'channel'", "-1", 1);
+ok("channel index lookup uses group_files (chat_id, message_id) unique index", chix.includes("INDEX") && !chix.includes("SCAN"));
+const chfn = plan("SELECT file_name FROM group_files WHERE id = ?", 1);
+ok("channel index file_name read uses group_files primary key", !chfn.includes("SCAN") && /PRIMARY KEY/.test(chfn));
+const chup = plan("UPDATE group_files SET caption = ? WHERE id = ?", "x", 1);
+ok("channel index caption update uses group_files primary key", !chup.includes("SCAN") && /PRIMARY KEY/.test(chup));
+const chtk = plan("DELETE FROM group_file_tokens WHERE file_id = ?", 1);
+ok("channel index token delete uses group_file_tokens_file", chtk.includes("group_file_tokens_file") && !chtk.includes("SCAN"));
+const chbk = plan("SELECT backup_chat, backup_msg_id FROM group_file_backup WHERE file_id = ?", 1);
+ok("channel index backup lookup uses group_file_backup primary key", !chbk.includes("SCAN"));
+const chbd = plan("DELETE FROM group_file_backup WHERE file_id = ?", 1);
+ok("channel index backup delete uses group_file_backup primary key", !chbd.includes("SCAN"));
+const jrmsel = plan("SELECT id, channel_msg_id FROM jozve_files WHERE id = ?", 1);
+ok("/jozve_remove row read uses primary key", !jrmsel.includes("SCAN"));
 const ccat = plan("SELECT category FROM course_categories WHERE course = ?", "x");
 ok("content manage category lookup uses course_categories primary key", !ccat.includes("SCAN"));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

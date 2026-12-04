@@ -3,7 +3,7 @@
 import { tg, sendMessage, tryDeleteMessage, answerCallback } from "./telegram.js";
 import { isAdmin, getRole, audit } from "./admin.js";
 import { recordEvent } from "./monitor.js";
-import { indexChannelFile, taggedMenuRows } from "./group_files.js";
+import { indexChannelFile, taggedMenuRows, dropChannelIndex } from "./group_files.js";
 import { handleMetroCommand } from "./metro.js";
 import { buildAnswer, getSetting } from "./public.js";
 import { publicContacts, publicResources, publicEvents } from "./manage.js";
@@ -574,10 +574,12 @@ export async function handleJozveRemoveCallback(env, cq) {
   if (data.startsWith("jrm:y:")) {
     const ref = parseRef(data.slice(6));
     if (!Number.isInteger(ref.id)) return answer();
-    const row = await env.DB.prepare(`SELECT id FROM ${ref.table} WHERE id = ?`).bind(ref.id).first();
+    const row = await env.DB.prepare(`SELECT id, channel_msg_id FROM ${ref.table} WHERE id = ?`).bind(ref.id).first();
     if (!row) return answer("این فایل دیگه نیست");
     await answer();
     await env.DB.prepare(`DELETE FROM ${ref.table} WHERE id = ?`).bind(ref.id).run();
+    // از جستجوی گروه و پیوی هم دربیاد (پیام کانال می‌مونه، ولی دیگه جزو فهرست نیست)
+    await dropChannelIndex(env, row.channel_msg_id).catch((err) => console.error("jozve_index", err && err.message ? err.message : "unknown"));
     await audit(env, cq.from.id, "jozve_remove", `${ref.table}:${ref.id}`);
     return sendMessage(env, chatId, "فایل از فهرست حذف شد.");
   }
