@@ -316,6 +316,7 @@ ok("parity question still answered", replies().some((x) => /هفته/.test(x.tex
   ok("same button label shown once, notes before exam samples", ds.length === 2 && ds[1] === "نمونه سوال ساختمان داده.pdf");
   ok("نمونه سوال puts exam samples first", (await names("نمونه سوال ساختمان داده کسی داره؟"))[0] === "نمونه سوال ساختمان داده.pdf");
   ok("مدارهای واسط / ریزپردازنده و زبان اسمبلی / سیگنال‌ها و سیستم‌ها canonical", eq(G.tokensOf("ریزپردازنده و زبان اسمبلی"), G.tokensOf("میکرو")) && eq(G.tokensOf("سیگنال‌ها و سیستم‌ها"), ["سیگنال"]) && eq(G.tokensOf("هوش مصنوعی و سیستم‌های خبره"), G.tokensOf("AI")));
+  ok("زبان فارسی = فارسی, اقتصاد مهندسی = اقتصاد", eq(G.tokensOf("زبان فارسی"), ["فارسی"]) && eq(G.tokensOf("اقتصاد مهندسی"), ["اقتصاد"]));
   ok("official curriculum names match everyday names", [
     ["برنامه‌سازی پیشرفته", "برنامه نویسی پیشرفته"], ["مدارهای الکتریکی و الکترونیکی", "مدار الکتریکی"],
     ["داده‌کاوی", "data mining"], ["شبکه‌های کامپیوتری", "شبکه"], ["طراحی سیستم‌های دیجیتال", "سیستم دیجیتال"],
