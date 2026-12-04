@@ -377,7 +377,9 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   const allowed = isAdminUser || (r && r.from && msg.from && r.from.id === msg.from.id);
   const toks = tokensOf(arg || "");
   if (!doc || !allowed || !toks.length) {
-    if (doc && allowed) {
+    // راهنما فقط برای خود فرستنده‌ی فایل (نه ادمین یا بقیه) تا /tag خالی نشه اسپم
+    const own = r && r.from && msg.from && r.from.id === msg.from.id;
+    if (doc && own) {
       // راهنما موقته (۱۰ دقیقه) و زیر خود فایل میاد، چون پیام دستور ممکنه پاک بشه
       await tempAck(env, msg.chat.id, r.message_id, TAG_HELP);
     }
