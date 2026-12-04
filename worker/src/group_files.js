@@ -384,7 +384,7 @@ export function requestKind(text) {
   if (/(^| )(کتاب|منبع|منابع)/.test(t)) return "book";
   return "jozve";
 }
-// فایل از همون نوعی هست که خواسته شده؟ (کتاب/تمرین نبود → بی‌صدا)
+// فایل از همون نوعی هست که خواسته شده؟ (کتاب/تمرین/نمونه سوال نبود → بی‌صدا)
 export function matchesKind(r, kind) {
   const k = fileKinds(r);
   if (kind === "exercise") return k.has("exercise") || k.has("answer");
@@ -493,9 +493,8 @@ export async function answerJozveRequest(env, msg, terms) {
   const kind = requestKind(msg.text || msg.caption || "");
   const found = await searchFiles(env, terms, kind);
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
-  // کتاب/تمرین خواسته شده ولی از اون نوع هیچی نیست: بی‌صدا (مالک: جزوه جای کتاب نشون داده نشه).
-  // نمونه سوال مثل قبل: اگه نبود جزوه‌ی همون درس میاد.
-  if ((kind === "book" || kind === "exercise") && !found.some((r) => matchesKind(r, kind))) return false;
+  // کتاب/تمرین/نمونه سوال خواسته شده ولی از اون نوع هیچی نیست: بی‌صدا (مالک: جزوه جاشون نشون داده نشه)
+  if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return false;
   const header = "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))

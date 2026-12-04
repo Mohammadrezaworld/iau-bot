@@ -363,6 +363,8 @@ sent.length = 0; await text(701, "کتاب ساختمان داده کسی دار
 ok("book asked but none for the course: no reply", replies().length === 0);
 sent.length = 0; await text(709, "جزوه ساختمان داده کسی داره؟", 7009);
 ok("same course as جزوه still answers", replies().length === 1);
+sent.length = 0; await text(710, "کسی پایان ترم ساختمان داده رو داره؟", 7010);
+ok("exam asked but only notes for the course: no reply", replies().length === 0);
 
 // ۱۵. عکس نمونه سوال: فقط عکسی که جواب یه درخواسته (یا کپشنش نوع فایل رو می‌گه) ثبت می‌شه
 {
