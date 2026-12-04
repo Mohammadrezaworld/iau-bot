@@ -48,25 +48,9 @@ export async function runPublic(env, chatId, cmd, replyTo = null, dayOffset = 0)
 }
 
 const DM_WELCOME = [
-  "سلام، خوش اومدی.",
-  "این ربات خدمات گروه رو اینجا، در پیوی، ارائه می‌ده تا گروه شلوغ نشه.",
-  "",
-  "جزوه‌ها و نمونه‌سوال‌ها",
-  "از دکمه‌های زیر یا دستور /menu جزوه یا نمونه‌سوال رو انتخاب کن. بعد از دسته، درس و استاد، هر فایل یک دکمه‌ی لینک داره که مستقیم به پست کانال می‌ره.",
-  "",
-  "دستورهای دیگه:",
-  "/call شماره‌های مفید",
-  "/links لینک‌های مفید",
-  "/events رویدادهای ترم",
-  "",
-  "تقویم ترم:",
-  "/week هفته‌ی جاری (زوج یا فرد)",
-  "/next هفته‌ی بعد",
-  "/term فهرست هفته‌های ترم",
-  "/left روزهای باقی‌مانده تا پایان کلاس‌ها",
-  "",
-  "جدول مترو",
-  "/metro مبدا و مقصد و سرویس‌های بعدی",
+  "سلام، خوش اومدی 👋",
+  "جزوه، نمونه‌سوال، تقویم ترم، مترو و بقیه‌ی خدمات گروه اینجاست تا گروه شلوغ نشه.",
+  "از دکمه‌های زیر انتخاب کن:",
 ].join("\n");
 
 // پیام‌های پیوی کاربر عادی (ادمین‌ها به handleAdminMessage می‌رن). خدمات فقط برای اعضای گروه اصلی.
@@ -77,7 +61,7 @@ export async function handleDmUser(env, msg) {
   const uid = msg.from.id;
   const { cmd } = parseCmd(msg.text);
   if (cmd === "/start") {
-    if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, `${DM_WELCOME}\n\n${DM_NOT_MEMBER}`);
+    if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, `سلام، خوش اومدی 👋\n${DM_NOT_MEMBER}`);
     // خوش‌آمد و دکمه‌های منو در یک پیام
     return openDmMenu(env, uid, DM_WELCOME, true);
   }

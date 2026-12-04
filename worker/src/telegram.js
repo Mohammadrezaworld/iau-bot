@@ -1,12 +1,10 @@
 // کمک‌های ارتباط با Telegram Bot API. توکن هیچ‌وقت در پیام خطا یا لاگ نوشته نمی‌شه.
 
-// رنگ دکمه‌ها (Bot API 9.4): تأیید سبز، لغو و حذف قرمز، بقیه آبی. بر اساس متن دکمه تعیین می‌شه.
+// رنگ دکمه‌ها (Bot API 9.4): فقط دکمه‌های مهم رنگ دارن (عضویت آبی، ثبت/تأیید سبز، حذف قرمز)؛ بقیه رنگ پیش‌فرض تلگرام.
 const BUTTON_STYLE = {
+  "عضویت در گروه": "primary",
   "ثبت": "success",
   "تأیید و فعال‌سازی": "success",
-  "لغو": "danger",
-  "بستن": "danger",
-  "نه": "danger",
   "بله، حذف": "danger",
 };
 
@@ -15,7 +13,7 @@ export function styleMarkup(markup) {
   return {
     ...markup,
     inline_keyboard: markup.inline_keyboard.map((row) =>
-      row.map((btn) => (btn.style ? btn : { ...btn, style: BUTTON_STYLE[btn.text] || "primary" }))
+      row.map((btn) => (btn.style || !BUTTON_STYLE[btn.text] ? btn : { ...btn, style: BUTTON_STYLE[btn.text] }))
     ),
   };
 }

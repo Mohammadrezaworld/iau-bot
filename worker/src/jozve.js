@@ -4,6 +4,8 @@ import { tg, sendMessage, tryDeleteMessage, answerCallback } from "./telegram.js
 import { isAdmin, getRole, audit } from "./admin.js";
 import { recordEvent } from "./monitor.js";
 import { indexChannelFile } from "./group_files.js";
+import { runPublic } from "./commands.js";
+import { handleMetroCommand } from "./metro.js";
 import { claimExternal, finishExternal, LeaseLostError, AmbiguousError } from "./effects.js";
 
 const RESULT_TTL = 300;
@@ -554,7 +556,7 @@ export async function handleJozveRemoveCallback(env, cq) {
 // هر کاربر یک منوی فعال داره؛ جابه‌جایی با ویرایش همان پیام. دسترسی فقط برای اعضای گروه اصلی.
 const DM_TTL = 120; // هر کلیک، ۱۲۰ ثانیه‌ی دیگه می‌ده
 const DM_MAX_LIFE = 240; // سقف عمر منو از لحظه‌ی ساخت
-export const DM_NOT_MEMBER = "برای استفاده از خدمات ربات باید عضو گروه اصلی باشی. بعد از عضویت دوباره /start بزن.";
+export const DM_NOT_MEMBER = "برای استفاده از ربات اول عضو گروه شو، بعد دوباره /start بزن.";
 const DM_EXPIRED = "این منو منقضی شده. دوباره /jozve بزن.";
 const DM_NOT_OWNER = "این منو مال تو نیست!";
 const DM_LINK_LIMIT = 40;
@@ -632,14 +634,29 @@ async function saveDmMenu(env, uid, state) {
 }
 
 function dmMainMarkup() {
-  return grid([
-    { text: "جزوه‌ها", callback_data: "d:n" },
-    { text: "نمونه‌سوال", callback_data: "d:e" },
-    { text: "کتاب", callback_data: "d:b" },
-    { text: "دوره", callback_data: "d:u" },
-    { text: "چنل مفید", callback_data: "d:h" },
-  ], [{ text: "بستن", callback_data: "d:x" }]);
+  return { inline_keyboard: [
+    [{ text: "📚 جزوه‌ها", callback_data: "d:n" }, { text: "📝 نمونه‌سوال", callback_data: "d:e" }],
+    [{ text: "📖 کتاب", callback_data: "d:b" }, { text: "🎓 دوره", callback_data: "d:u" }, { text: "📢 چنل مفید", callback_data: "d:h" }],
+    [{ text: "📅 تقویم ترم", callback_data: "d:t" }, { text: "🚇 مترو", callback_data: "d:sm" }],
+    [{ text: "📞 شماره‌ها", callback_data: "d:sc" }, { text: "🔗 لینک‌ها", callback_data: "d:sk" }, { text: "🗓 رویدادها", callback_data: "d:sv" }],
+    [{ text: "بستن", callback_data: "d:x" }],
+  ] };
 }
+
+// زیرمنوی تقویم ترم
+function dmCalendarView() {
+  return {
+    text: "📅 تقویم ترم:",
+    markup: { inline_keyboard: [
+      [{ text: "هفته‌ی جاری", callback_data: "d:sw" }, { text: "هفته‌ی بعد", callback_data: "d:sn" }],
+      [{ text: "هفته‌های ترم", callback_data: "d:st" }, { text: "روزهای باقی‌مانده", callback_data: "d:sl" }],
+      [{ text: "بازگشت", callback_data: "d:m" }, { text: "بستن", callback_data: "d:x" }],
+    ] },
+  };
+}
+
+// دکمه‌های خدمات (d:s<حرف>): جواب همون دستور به‌صورت پیام جدا میاد و منو سر جاش می‌مونه
+export const DM_SERVICE = { w: "/week", n: "/next", t: "/term", l: "/left", c: "/call", k: "/links", v: "/events", m: "/metro" };
 
 // کتاب، دوره و چنل مفید دسته‌ی درس ندارن: مستقیم فهرست نام‌ها
 const LISTED_LETTERS = ["b", "u", "h"];
@@ -721,6 +738,7 @@ async function dmFilesView(env, kind, course, prof) {
 async function dmView(env, data) {
   const t = data[2];
   if (t === "m") return { text: DM_MENU_PROMPT, markup: dmMainMarkup() };
+  if (t === "t" && data.length === 3) return dmCalendarView();
   if (t === "n" || t === "e") return dmCategoriesView(env, kindOfLetter(t));
   if (LISTED_LETTERS.includes(t) && data.length === 3) return dmNamesView(env, kindOfLetter(t));
   const kind = kindOfLetter(data[3]);
@@ -804,9 +822,16 @@ export async function handleDmCallback(env, cq) {
     await saveDmMenu(env, uid, null);
     return;
   }
+  const left = Math.max(1, state.created + DM_MAX_LIFE - nowS());
+  if (data.startsWith("d:s") && DM_SERVICE[data[3]] && data.length === 4) {
+    const cmd = DM_SERVICE[data[3]];
+    if (cmd === "/metro") await handleMetroCommand(env, { chat: { id: chatId, type: "private" }, from: cq.from, text: "/metro" });
+    else await runPublic(env, chatId, cmd);
+    await rememberMsg(env, chatId, msgId, Math.min(DM_TTL, left));
+    return;
+  }
   const view = await dmView(env, data);
   if (!view) return;
-  const left = Math.max(1, state.created + DM_MAX_LIFE - nowS());
   if (state.host) {
     // اولین جابه‌جایی از منوی خوش‌آمد: متن خوش‌آمد سرِ جاش می‌مونه؛ دکمه‌هاش برداشته و منو زیرش ادامه پیدا می‌کنه
     try {

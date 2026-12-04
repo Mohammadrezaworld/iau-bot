@@ -160,7 +160,13 @@ ok("/updates silent in DM", sent.filter(x => x.m === "sendMessage" || x.m === "s
 memberStatus.v = "member"; sent.length = 0; await dm(77, "/unknownthing");
 ok("unknown text in DM stays silent", sent.length === 0);
 sent.length = 0; await dm(77, "/start");
-ok("member /start: welcome mentions /menu and /call", calls("sendMessage").some(x => /\/menu/.test(x.text) && /\/call/.test(x.text)));
+ok("member /start: short welcome (≤ 3 lines), no command list", calls("sendMessage").some(x => /خوش اومدی/.test(x.text) && x.text.split("\n").length <= 3 && !/\/call/.test(x.text)));
+{
+  const kb = calls("sendMessage")[0].reply_markup.inline_keyboard.flat();
+  const datas = kb.map(b => b.callback_data);
+  ok("main menu has service buttons (calendar, metro, numbers, links, events)", ["d:t", "d:sm", "d:sc", "d:sk", "d:sv"].every(d => datas.includes(d)));
+  ok("menu buttons are neutral (no colour), incl. بستن", kb.every(b => !b.style));
+}
 ok("member /start: one message with welcome and menu buttons", calls("sendMessage").length === 1 && calls("sendMessage")[0].reply_markup.inline_keyboard[0].length === 2);
 sent.length = 0; await dm(77, "/menu");
 ok("/menu opens menu", calls("sendMessage").length === 1 && calls("sendMessage")[0].reply_markup.inline_keyboard[0].length === 2);
@@ -212,6 +218,24 @@ sent.length = 0; await dm(5, "/call");
 ok("owner /call still answered", sent.length > 0);
 sent.length = 0; await dm(5, "/metro");
 ok("owner /metro responds", sent.some(x => x.m === "sendMessage"));
+
+// دکمه‌های خدمات در منوی پیوی
+memberStatus.v = "member"; clk += 300000;
+sent.length = 0; await dm(78, "/menu"); const m5 = mid;
+sent.length = 0; await cb(78, "d:t", m5);
+ok("d:t opens calendar submenu with week/next/term/left", calls("editMessageText").length === 1 && ["d:sw", "d:sn", "d:st", "d:sl"].every(d => calls("editMessageText")[0].reply_markup.inline_keyboard.flat().some(b => b.callback_data === d)));
+sent.length = 0; await cb(78, "d:sc", m5);
+ok("d:sc sends the /call answer as a new message, menu kept", sent.some(x => x.m === "sendMessage" || x.m === "sendHtml") && !calls("deleteMessage").some(x => x.message_id === m5));
+sent.length = 0; await cb(78, "d:sw", m5);
+ok("d:sw sends this week's answer", calls("sendMessage").length >= 1);
+sent.length = 0; await cb(78, "d:sm", m5);
+ok("d:sm opens metro", calls("sendMessage").length >= 1);
+memberStatus.v = "left"; sent.length = 0; await dm(79, "/start");
+{
+  const g = calls("sendMessage")[0];
+  ok("non-member /start: short gate, join button is the only coloured one", g && g.text.split("\n").length <= 2 && g.reply_markup.inline_keyboard[0][0].style === "primary");
+}
+memberStatus.v = "member";
 
 ok("never sent files in DM", noForbidden());
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);
