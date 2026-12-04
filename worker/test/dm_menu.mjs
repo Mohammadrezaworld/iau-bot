@@ -206,6 +206,24 @@ sent.length = 0; await cb(77, "d:n", m4);
 ok("after 30 idle minutes a tap refreshes the menu in place", calls("editMessageText").some(x => x.message_id === m4 && x.reply_markup.inline_keyboard[0][0].callback_data === "d:n") && !calls("sendMessage").some(x => /منقضی/.test(x.text)));
 Date.now = realNow;
 
+// 11b. the /start welcome is never auto-deleted; only its result panel expires
+{
+  clk += 2200000; sent.length = 0; await dm(77, "/start"); const h = mid; // بعد از جابه‌جایی ساعت در بخش ۱۱
+  const sched = (id) => raw.prepare("select count(*) n from metro_messages where chat_id=77 and message_id=?").get(id).n;
+  ok("welcome is not scheduled for deletion", sched(h) === 0);
+  sent.length = 0; await cb(77, "d:n", h);
+  const p = JSON.parse(raw.prepare("select value from settings where key='dm_menu:77'").get().value).msg;
+  ok("result panel is scheduled for deletion, welcome still not", sched(p) === 1 && sched(h) === 0);
+  const rn = Date.now; const base = rn(); Date.now = () => base + 3 * 3600 * 1000;
+  sent.length = 0; await cb(77, "d:e", h);
+  ok("hours later the welcome still works: panel updated, welcome untouched", (calls("editMessageText").some(x => x.message_id === p) || calls("sendMessage").length === 1) && !calls("editMessageText").some(x => x.message_id === h) && !calls("deleteMessage").some(x => x.message_id === h));
+  ok("still not scheduled after the click", sched(h) === 0);
+  Date.now = () => base + 6 * 3600 * 1000;
+  sent.length = 0; await cb(77, "d:n", p);
+  ok("tapping an expired panel removes it and keeps the welcome", calls("deleteMessage").some(x => x.message_id === p) && !calls("deleteMessage").some(x => x.message_id === h) && !calls("editMessageText").some(x => x.message_id === h));
+  Date.now = rn;
+}
+
 // 12. admin not affected by DM menu
 sent.length = 0; await dm(7, "/jozve");
 ok("admin /jozve opens DM menu too", sent.some(x => x.m === "sendMessage" && x.reply_markup && x.reply_markup.inline_keyboard?.[0]?.[0]?.callback_data === "d:n"));
