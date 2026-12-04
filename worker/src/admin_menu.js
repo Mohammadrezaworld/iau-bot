@@ -24,6 +24,7 @@ export const ADMIN_MENU = [
   { label: "ادمین‌ها", cmd: "/admins", owner: true },
   { label: "راهنما", cmd: "/help" },
   { label: "ربات جزوه گروه", cmd: "/jozve_bot", owner: true }, // آخر لیست تا اندیس بقیه عوض نشه
+  { label: "مدیریت محتوا", cmd: "/manage", owner: true }, // دکمه‌های تازه فقط ته لیست
 ];
 
 // دکمه‌های مخصوص مالک برای ادمین‌های دیگه نشون داده نمی‌شن
