@@ -408,6 +408,8 @@ CREATE TABLE IF NOT EXISTS group_file_tokens (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS group_file_tokens_file ON group_file_tokens (file_id);
 CREATE INDEX IF NOT EXISTS group_files_key ON group_files (file_key, id);
+-- فایل‌های تگ‌خورده (/tag) برای منوی پیوی
+CREATE INDEX IF NOT EXISTS group_files_course ON group_files (course);
 -- فایل گروه با اسم نامفهوم و بی‌کپشن: منتظر پیام متنی بعدی همون فرستنده (حداکثر ۳ دقیقه)
 CREATE TABLE IF NOT EXISTS group_pending (
   chat_id  TEXT NOT NULL,
