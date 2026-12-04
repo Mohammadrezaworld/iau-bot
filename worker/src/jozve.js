@@ -3,7 +3,7 @@
 import { tg, sendMessage, tryDeleteMessage, answerCallback } from "./telegram.js";
 import { isAdmin, getRole, audit } from "./admin.js";
 import { recordEvent } from "./monitor.js";
-import { indexChannelFile } from "./group_files.js";
+import { indexChannelFile, taggedMenuRows } from "./group_files.js";
 import { handleMetroCommand } from "./metro.js";
 import { buildAnswer, getSetting } from "./public.js";
 import { publicContacts, publicResources, publicEvents } from "./manage.js";
@@ -709,10 +709,10 @@ async function dmServiceView(env, letter) {
 // کتاب، دوره و چنل مفید دسته‌ی درس ندارن: مستقیم فهرست نام‌ها
 const LISTED_LETTERS = ["b", "u", "h"];
 async function dmNamesView(env, kind) {
-  const { results } = await env.DB.prepare(`SELECT DISTINCT course FROM ${TABLE[kind]} ORDER BY course LIMIT 60`).all();
-  const buttons = results
-    .map((r) => r.course)
-    .filter((c) => bytes(c) <= MAX_NAME_BYTES)
+  const { courses } = await dmCourses(env, kind);
+  const buttons = courses
+    .slice(0, 60)
+    .filter((c) => fitsCb(`d:o${letterOf(kind)}${c}`))
     .map((c) => ({ text: c, callback_data: `d:o${letterOf(kind)}${c}` }));
   return {
     text: buttons.length ? `${TITLE[kind]}: کدوم؟` : EMPTY[kind],
@@ -720,10 +720,23 @@ async function dmNamesView(env, kind) {
   };
 }
 
+// callback_data حداکثر ۶۴ بایته؛ پیوی: کل رشته سنجیده می‌شه (نه هر تکه جدا)
+const fitsCb = (s) => bytes(s) <= 64;
+const TAG_KINDS = ["note", "exam", "book"];
+// درس‌های کانال + درس‌های فایل‌های تگ‌خورده‌ی گروه (/tag)
+async function dmCourses(env, kind) {
+  const { results } = await env.DB.prepare(`SELECT DISTINCT course FROM ${TABLE[kind]} ORDER BY course`).all();
+  const chan = results.map((r) => r.course);
+  if (!TAG_KINDS.includes(kind)) return { courses: chan, tagged: [] };
+  const tagged = await taggedMenuRows(env, kind, chan);
+  const courses = [...new Set([...chan, ...tagged.map((t) => t.course)])].sort((a, b) => a.localeCompare(b, "fa"));
+  return { courses, tagged };
+}
+
 async function dmCategoriesView(env, kind) {
-  const { results } = await env.DB.prepare(`SELECT DISTINCT course FROM ${TABLE[kind]}`).all();
+  const { courses } = await dmCourses(env, kind);
   const map = await categoryMap(env);
-  const cats = new Set(results.map((r) => map.get(r.course) || DEFAULT_CATEGORY));
+  const cats = new Set(courses.map((c) => map.get(c) || DEFAULT_CATEGORY));
   const ordered = [...CATEGORY_ORDER.filter((c) => cats.has(c)), ...[...cats].filter((c) => !CATEGORY_ORDER.includes(c))];
   const text = ordered.length ? `${TITLE[kind]}: کدوم دسته؟` : EMPTY[kind];
   const buttons = ordered
@@ -733,11 +746,10 @@ async function dmCategoriesView(env, kind) {
 }
 
 async function dmCoursesView(env, kind, cat) {
-  const { results } = await env.DB.prepare(`SELECT DISTINCT course FROM ${TABLE[kind]} ORDER BY course`).all();
+  const { courses } = await dmCourses(env, kind);
   const map = await categoryMap(env);
-  const buttons = results
-    .map((r) => r.course)
-    .filter((c) => (map.get(c) || DEFAULT_CATEGORY) === cat && bytes(c) <= MAX_NAME_BYTES)
+  const buttons = courses
+    .filter((c) => (map.get(c) || DEFAULT_CATEGORY) === cat && fitsCb(`d:o${letterOf(kind)}${c}`))
     .map((c) => ({ text: c, callback_data: `d:o${letterOf(kind)}${c}` }));
   return {
     text: buttons.length ? `${cat}: کدوم درس؟` : "موردی پیدا نشد.",
@@ -749,9 +761,10 @@ async function dmProfessorsView(env, kind, course) {
   const { results } = await env.DB.prepare(
     `SELECT DISTINCT professor FROM ${TABLE[kind]} WHERE course = ? ORDER BY professor`
   ).bind(course).all();
-  const buttons = results
-    .map((r) => r.professor)
-    .filter((p) => bytes(p) <= MAX_NAME_BYTES)
+  const tagged = TAG_KINDS.includes(kind) ? (await dmCourses(env, kind)).tagged.filter((t) => t.course === course) : [];
+  const profs = [...new Set([...results.map((r) => r.professor), ...tagged.map((t) => t.professor)])];
+  const buttons = profs
+    .filter((p) => fitsCb(`d:f${letterOf(kind)}${course}|${p}`))
     .map((p) => ({ text: p, callback_data: `d:f${letterOf(kind)}${course}|${p}` }));
   const back = LISTED_LETTERS.includes(letterOf(kind))
     ? `d:${letterOf(kind)}`
@@ -767,17 +780,20 @@ async function dmFilesView(env, kind, course, prof) {
   const { results } = await env.DB.prepare(
     `SELECT channel_msg_id, title, file_name FROM ${TABLE[kind]} WHERE course = ? AND professor = ? ORDER BY title, id LIMIT ?`
   ).bind(course, prof, DM_LINK_LIMIT).all();
+  const tagged = TAG_KINDS.includes(kind) ? (await dmCourses(env, kind)).tagged.filter((t) => t.course === course && t.professor === prof) : [];
   const back = { text: "بازگشت", callback_data: `d:o${letterOf(kind)}${course}` };
-  if (!username) return { text: "لینک کانال تنظیم نشده؛ به ادمین اطلاع بده.", markup: grid([], [back, { text: "بستن", callback_data: "d:x" }]) };
-  if (!results.length) return { text: "موردی پیدا نشد.", markup: grid([], [back, { text: "بستن", callback_data: "d:x" }]) };
-  const rows = results.map((r, i) => {
+  if (!username && results.length && !tagged.length) return { text: "لینک کانال تنظیم نشده؛ به ادمین اطلاع بده.", markup: grid([], [back, { text: "بستن", callback_data: "d:x" }]) };
+  const rows = username ? results.map((r, i) => {
     // برچسب یکتا: اگه عنوان (مثلاً ترم) هست، شماره کنارش؛ فایل بی‌عنوان با نام فایل یا «عکس N»
     const base = r.title ? `${r.title} ${i + 1}` : r.file_name || `عکس ${i + 1}`;
     const label = Array.from(base).slice(0, 60).join("");
     return [{ text: label, url: `https://t.me/${username}/${r.channel_msg_id}` }];
-  });
+  }) : [];
+  // فایل‌های گروه (تگ‌خورده): لینک پست گروه، فقط برای اعضا باز می‌شه
+  for (const t of tagged.slice(0, Math.max(0, DM_LINK_LIMIT - rows.length))) rows.push([{ text: t.label, url: t.url }]);
+  if (!rows.length) return { text: "موردی پیدا نشد.", markup: grid([], [back, { text: "بستن", callback_data: "d:x" }]) };
   return {
-    text: `${course} — ${prof}: روی هر مورد بزن تا در کانال باز شه.`,
+    text: `${course} — ${prof}: روی هر مورد بزن تا پستش باز شه.`,
     markup: { inline_keyboard: [...rows, [back, { text: "بستن", callback_data: "d:x" }]] },
   };
 }

@@ -573,6 +573,49 @@ export async function dmSearchRows(env, text) {
   return rows.length ? rows : null;
 }
 
+// فایل‌های تگ‌خورده‌ی گروه (/tag) برای منوی پیوی: تگ به «نوع؟ درس استاد/دکتر استاد» شکسته می‌شه
+// مثال: «جزوه مدار الکتریکی استاد سرهنگ زاده» → جزوه، مدار الکتریکی، سرهنگ زاده
+const TAG_KIND_HEAD = /^(جزوه|جزوات|جزوه ی|نمونه سوال(ات)?|سوالات|امتحان|پایان ?ترم|میان ?ترم|تمرین(ات)?|حل ?المسائل|کتاب|منبع)( |$)/;
+export function parseTagLabel(label) {
+  let t = String(label || "").replace(/\u200c/g, " ").replace(/\s+/g, " ").trim();
+  let head = "";
+  for (let i = 0; i < 3; i++) {
+    const m = normFa(t).match(TAG_KIND_HEAD);
+    if (!m) break;
+    head += ` ${m[1]}`;
+    t = t.split(" ").slice(m[0].trim().split(" ").length).join(" ");
+  }
+  const parts = t.split(/ (?:استاد|دکتر|مهندس|اقای|آقای|خانم) /);
+  let course = parts[0].replace(/^(استاد|دکتر) .*/, "").trim();
+  const professor = parts.slice(1).join(" ").trim();
+  const nh = normFa(head);
+  const kind = /سوال|امتحان|ترم/.test(nh) ? "exam" : /کتاب|منبع/.test(nh) ? "book" : "note";
+  return { course, professor, kind };
+}
+// ردیف‌های تگ‌خورده برای یک نوع منو (note/exam/book)؛ اسم درس با درس‌های کانال یکی می‌شه («ریاضی1» = «ریاضی ۱»)
+export const TAG_MENU_LIMIT = 500;
+export async function taggedMenuRows(env, kind, knownCourses = []) {
+  const { results } = await env.DB.prepare(
+    "SELECT id, source, chat_id, message_id, file_name, caption, course FROM group_files WHERE course > '' ORDER BY course LIMIT ?"
+  ).bind(TAG_MENU_LIMIT).all();
+  const known = new Map(knownCourses.map((c) => [canonFa(c), c]));
+  const out = [];
+  for (const r of results) {
+    const p = parseTagLabel(r.course);
+    if (!p.course) continue;
+    let k = p.kind;
+    if (k === "note") { const ks = fileKinds(r); if (ks.has("exam")) k = "exam"; else if (ks.has("book")) k = "book"; }
+    if (k !== kind) continue;
+    const url = fileLink(env, r);
+    if (!url) continue;
+    const c = canonFa(p.course);
+    const course = known.get(c) || p.course;
+    if (!known.has(c)) known.set(c, course);
+    out.push({ id: r.id, course, professor: p.professor || "نامشخص", url, label: Array.from(String(r.caption || r.course)).slice(0, 60).join("") });
+  }
+  return out;
+}
+
 // ثبت فایل‌های کانال جزوه در همین ایندکس (از handleJozvePost و /jozve_reindex)
 export async function indexChannelFile(env, row, kindLabel) {
   return indexFile(env, {

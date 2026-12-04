@@ -18,6 +18,8 @@ ok("expireBatches uses scrape_batches_state_expires", ex.includes("scrape_batche
 const cnt = plan("SELECT COUNT(*) AS n FROM scrape_runs WHERE source = ? AND channel = ?", "bale", "x");
 ok("ingest first-run COUNT uses scrape_runs_source_channel", cnt.includes("scrape_runs_source_channel") && !cnt.includes("SCAN"));
 // جزوه‌های گروه: هر پرسش و هر ثبت فایل
+const gtag = plan("SELECT id, source, chat_id, message_id, file_name, caption, course FROM group_files WHERE course > '' ORDER BY course LIMIT ?", 500);
+ok("tagged files for DM menu use group_files_course", gtag.includes("group_files_course") && !gtag.includes("SCAN"));
 const tok = plan("SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?", "a", "a\uffff", 200);
 ok("jozve search prefix uses group_file_tokens primary key", tok.includes("PRIMARY KEY") && !tok.includes("SCAN"));
 const gid = plan("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?", "-1", 1);
