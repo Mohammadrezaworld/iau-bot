@@ -24,7 +24,7 @@ const STOP_WORDS = new Set([
   "استاد", "درس", "دکتر", "مهندس", "لطفا", "ممنون", "مرسی", "سلام", "دوستان", "بچه", "عزیزان", "همگی", "سپاس",
   "کی", "اگه", "اگر", "یه", "یک", "رو", "را", "از", "با", "برای", "واسه", "این", "اون", "ان", "هم", "و", "یا", "که",
   "به", "در", "تو", "توی", "کجا", "پیدا", "کنم", "کنید", "کنه", "کنین", "من", "ما", "شما", "مال", "اینجا", "گروه",
-  "جلسه", "ترم", "خب", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
+  "جلسه", "ترم", "خب", "امتحان", "امتحانات", "پایانترم", "میانترم", "پایان", "میان", "میانترمی", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
 ]);
 
 // یکسان‌سازی فارسی/عربی، ارقام، نیم‌فاصله و علائم
@@ -73,13 +73,20 @@ const ALIASES = [
   ["signal|signals", "سیگنال"],
   ["network|networks|networking", "شبکه"],
   ["statistics|probability", "آمار"],
-  ["physics", "فیزیک"],
+  ["physics|physic|fizik|فیزیک عمومی", "فیزیک"],
+  ["riazi|riyazi|ریاضی عمومی", "ریاضی"],
+  ["zaban", "زبان"],
+  ["amar", "آمار"],
   ["electronic|electronics", "الکترونیک"],
   ["assembly", "اسمبلی"],
   ["python", "پایتون"],
 ].map(([from, to]) => [new RegExp(`(?<= )(?:${from.split("|").map((a) => normFa(a)).join("|")})(?: ?(\\d))?(?= )`, "g"), normFa(to)]);
+// «آز فیزیک» (با مد) = آزمایشگاه؛ «از» بی‌مد حرف اضافه‌ست و دست نمی‌خوره
+const LAB_SHORT = /آز(?=[\s\u200c._-]*(فیزیک|شیمی|مدار|الکترونیک|ریز|معماری|سیستم|شبکه|پایگاه|منطق|کامپیوتر|زبان|سیگنال))/g;
 export function canonFa(text) {
-  let t = ` ${normFa(text)} `;
+  let t = ` ${normFa(String(text || "").replace(LAB_SHORT, "آزمایشگاه "))} `;
+  // «فیزیک2» → «فیزیک 2»
+  t = t.replace(/(?<= )([\u0600-\u06FF]{2,})(\d)(?= )/g, "$1 $2");
   for (const [re, to] of ALIASES) t = t.replace(re, (_, d) => (d ? `${to} ${d}` : to));
   return t.trim();
 }
@@ -286,8 +293,41 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   return true;
 }
 
-// جستجو: هر کلمه با پیشوند روی کلید اصلی؛ فایلی که همه‌ی کلمه‌ها (یا برای ۳+ کلمه، همه جز یکی) رو داره
-export async function searchFiles(env, terms) {
+// نوع درخواست از متن پرسش: «نمونه سوال/امتحان/پایانترم» = exam، وگرنه jozve
+export function requestKind(text) {
+  const t = normFa(text);
+  return /نمونه سوال|سوالات|سوالای|امتحان|پایان ?ترم|میان ?ترم|final|midterm/.test(t) ? "exam" : "jozve";
+}
+
+// نوع فایل از اسم و کپشن (برای رتبه‌بندی، نه فیلتر): جزوه، نمونه‌سوال، آزمایشگاه، کتاب، پاسخنامه/آزمونک
+const KIND_RE = {
+  jozve: /جزو|jozve|jozveh|خلاصه|اسلاید|slide|lecture|note|فصل|جلسه/,
+  exam: /نمونه سوال|سوالات|سوال|امتحان|پایان ?ترم|میان ?ترم|final|midterm|mid term|exam|ازمون(?!ک)/,
+  lab: /ازمایشگاه|ازمایش|گزارش کار|دستور کار|\blab\b|laboratory/,
+  book: /کتاب|جلد|هالیدی|halliday|مرجع|\bbook|edition|ویرایش|ترجمه/,
+  chart: /چارت|chart|سرفصل|تقویم|شهریه|برنامه درسی/,
+  answer: /پاسخنامه|پاسخ|جواب|ازمونک|solution|quiz|کاربرگ/,
+};
+export function fileKinds(r) {
+  const t = canonFa(`${r.file_name || ""} ${captionHead(r.caption)}`);
+  return new Set(Object.keys(KIND_RE).filter((k) => KIND_RE[k].test(t)));
+}
+// امتیاز نوع: چیزی که خواسته شده بالا، چیزی که خواسته نشده (آز، کتاب، پاسخ آزمونک) پایین
+function kindScore(kinds, kind, terms) {
+  const asked = (re) => terms.some((t) => re.test(t));
+  let s = 0;
+  if (kind === "exam") s += kinds.has("exam") ? 6 : kinds.has("jozve") ? 1 : 0;
+  else s += kinds.has("jozve") ? 4 : kinds.has("exam") ? -2 : 0;
+  if (kinds.has("lab") && !asked(/^(ازمایش|گزارش|دستور)/)) s -= 8;
+  if (kinds.has("book") && !asked(/^(کتاب|جلد)/)) s -= 3;
+  if (kinds.has("chart") && !asked(/^(چارت|chart|سرفصل)/)) s -= 8;
+  if (kinds.has("answer") && !asked(/^(پاسخ|جواب|ازمونک|کاربرگ)/)) s -= 4;
+  return s;
+}
+
+// جستجو: هر کلمه با پیشوند روی کلید اصلی. اول فقط فایل‌هایی که همه‌ی کلمه‌ها رو دارن؛
+// اگه هیچی نبود و ۳+ کلمه بود، همه جز یکی. بعد رتبه: نوع فایل، کلمه توی اسم، جدیدتر.
+export async function searchFiles(env, terms, kind = "jozve") {
   if (!terms.length) return [];
   const score = new Map();
   for (const t of terms) {
@@ -298,27 +338,34 @@ export async function searchFiles(env, terms) {
     ).bind(t, exact ? `${t}\u0000` : `${t}\uffff`, PER_TERM).all();
     for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
   }
-  const need = terms.length <= 2 ? terms.length : terms.length - 1;
-  const ids = [...score.entries()].filter(([, n]) => n >= need)
-    .sort((a, b) => b[1] - a[1] || b[0] - a[0]).slice(0, 20).map(([id]) => id);
+  let ids = [...score.entries()].filter(([, n]) => n >= terms.length).map(([id]) => id);
+  if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([, n]) => n >= terms.length - 1).map(([id]) => id);
+  ids = ids.sort((a, b) => score.get(b) - score.get(a) || b - a).slice(0, 40);
   if (!ids.length) return [];
   const { results } = await env.DB.prepare(
     `SELECT id, source, chat_id, message_id, file_name, caption, file_key, course, professor FROM group_files WHERE id IN (${ids.map(() => "?").join(",")})`
   ).bind(...ids).all();
-  const byId = new Map(results.map((r) => [r.id, r]));
-  // هم‌امتیازها: اول اونی که کلمه‌ها توی اسم فایل/درس/استاد خودشه، نه فقط کپشن
-  const scoreOf = new Map(ids.map((id) => [id, score.get(id)]));
-  const nameHits = (r) => { const n = normFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`); return terms.filter((t) => n.includes(t)).length; };
-  const hits = new Map(results.map((r) => [r.id, nameHits(r)]));
-  ids.sort((a, b) => scoreOf.get(b) - scoreOf.get(a) || (hits.get(b) || 0) - (hits.get(a) || 0) || b - a);
+  const nameHits = (r) => { const n = ` ${canonFa(`${r.file_name} ${r.course || ""} ${r.professor || ""}`)} `; return terms.filter((t) => n.includes(` ${t}`)).length; };
+  // چارت/سرفصل و فایل آزمایشگاه وقتی خواسته نشده اصلاً نمیان (آز فیزیک درس جداست، چارت جزوه نیست)
+  const unasked = (re) => !terms.some((t) => re.test(t));
+  for (let i = results.length - 1; i >= 0; i--) {
+    const k = fileKinds(results[i]);
+    if ((k.has("chart") && unasked(/^(چارت|chart|سرفصل)/)) || (k.has("lab") && unasked(/^(ازمایش|گزارش|دستور)/))) results.splice(i, 1);
+  }
+  const rank = new Map(results.map((r) => [r.id, score.get(r.id) * 20 + kindScore(fileKinds(r), kind, terms) + nameHits(r) * 2]));
+  // همان فایل (file_key یکی) که چند بار فرستاده شده: بهترین امتیاز نسخه‌ها، ولی لینک جدیدترین
+  const best = new Map();
+  for (const r of results) if (r.file_key) best.set(r.file_key, Math.max(best.get(r.file_key) ?? -1e9, rank.get(r.id)));
+  for (const r of results) if (r.file_key) rank.set(r.id, best.get(r.file_key));
+  results.sort((a, b) => rank.get(b.id) - rank.get(a.id) || b.id - a.id);
   const seen = new Set();
   const out = [];
-  for (const id of ids) {
-    const r = byId.get(id);
-    if (!r) continue;
-    const key = r.file_key || normFa(r.file_name) || `m${r.id}`;
-    if (seen.has(key)) continue; // یک فایل که چند بار فرستاده شده فقط یک بار (جدیدترین)
-    seen.add(key);
+  for (const r of results) {
+    // یک فایل که چند بار فرستاده شده (همان file_key یا همان اسم و کپشن) فقط یک بار، جدیدترین
+    // همان اسم دکمه هم تکراری حساب می‌شه (دو دکمه‌ی هم‌اسم برای کاربر یکی‌ان)
+    const keys = [r.file_key, `n:${normFa(r.file_name)}|${normFa(captionHead(r.caption))}`, `l:${normFa(labelOf(r, 0))}`].filter(Boolean);
+    if (keys.some((k) => seen.has(k))) continue;
+    keys.forEach((k) => seen.add(k));
     out.push(r);
     if (out.length >= MAX_RESULTS) break;
   }
@@ -346,7 +393,7 @@ function labelOf(r, i) {
 // پرسش جزوه در گروه: فقط وقتی چیزی پیدا بشه ریپلای می‌کنه
 export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
-  const found = await searchFiles(env, terms);
+  const found = await searchFiles(env, terms, requestKind(msg.text || msg.caption || ""));
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))
