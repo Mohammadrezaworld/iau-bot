@@ -28,4 +28,11 @@ const gkey = plan("SELECT id FROM group_files WHERE file_key = ? AND id < ? ORDE
 ok("re-posted file lookup uses group_files_key", gkey.includes("group_files_key") && !gkey.includes("SCAN"));
 const gcp = plan("SELECT token, ? FROM group_file_tokens WHERE file_id = ?", 1, 2);
 ok("token copy uses group_file_tokens_file", gcp.includes("group_file_tokens_file") && !gcp.includes("SCAN"));
+// فایل‌های بی‌نشون: هر پیام متنی گروه یه بار این جدول رو می‌خونه
+const gp1 = plan("SELECT file_id, at_utc FROM group_pending WHERE chat_id = ? AND user_id = ? LIMIT 10", "-1", 5);
+ok("pending lookup uses group_pending primary key", gp1.includes("PRIMARY KEY") && !gp1.includes("SCAN"));
+const gp2 = plan("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ? AND at_utc < ?", "-1", 5, 1);
+ok("pending cleanup uses group_pending primary key", gp2.includes("PRIMARY KEY") && !gp2.includes("SCAN"));
+const gp3 = plan("SELECT caption FROM group_files WHERE id = ?", 1);
+ok("file caption read uses group_files primary key", gp3.includes("PRIMARY KEY") && !gp3.includes("SCAN") || gp3.includes("INTEGER PRIMARY KEY"));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

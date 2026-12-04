@@ -186,10 +186,104 @@ export function isBulletin(fileName, caption) {
 export async function indexGroupMessage(env, msg) {
   const doc = groupDocOf(msg);
   if (!doc || isBulletin(doc.file_name, msg.caption)) return false;
-  return indexFile(env, {
+  const ok = await indexFile(env, {
     source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
     file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, date_utc: msg.date,
   });
+  if (!ok || !needsLabel(doc.file_name, msg.caption)) return ok;
+  // فایل بی‌نشون: ۱) اگه جواب یه پیامه («جزوه ریاضی کسی داره؟») کلمه‌های همون پیام؛ ۲) وگرنه منتظر پیام بعدی فرستنده
+  const id = await fileIdOf(env, msg.chat.id, msg.message_id);
+  const r = msg.reply_to_message;
+  const replied = r && hintTokens(r.text || r.caption || "");
+  if (replied) return addFileLabel(env, id, replied, r.text || r.caption || "");
+  if (msg.from && !msg.from.is_bot) {
+    const now = msg.date || nowS();
+    await env.DB.prepare("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ? AND at_utc < ?")
+      .bind(String(msg.chat.id), msg.from.id, now - PENDING_SECS).run();
+    await env.DB.prepare("INSERT OR REPLACE INTO group_pending (chat_id, user_id, file_id, at_utc) VALUES (?, ?, ?, ?)")
+      .bind(String(msg.chat.id), msg.from.id, id, now).run();
+  }
+  return ok;
+}
+
+// ---- فایل‌های بی‌نشون (اسم نامفهوم و بدون کپشن معنی‌دار) ----
+const PENDING_SECS = 180; // پیام متنی تا ۳ دقیقه بعد از فایل
+const HINT_MAX_WORDS = 12;
+export const needsLabel = (fileName, caption) => weakFileName(fileName) && weakFileName(captionHead(caption));
+
+// متنی که می‌شه کپشن فایل حسابش کرد: پرسش جزوه (کلمه‌هاش) یا جمله‌ی کوتاه معنی‌دار؛ دستور و پیام بلند نه
+export function hintTokens(text) {
+  const t = String(text || "").trim();
+  if (!t || t.startsWith("/")) return null;
+  const req = parseJozveRequest(t);
+  if (req) return req.length ? req : null;
+  if (/[؟?]/.test(t) || normFa(t).split(" ").length > HINT_MAX_WORDS || weakFileName(t)) return null;
+  const toks = tokensOf(t).filter((w) => !HINT_FILLER.has(w));
+  return toks.length ? toks : null;
+}
+const HINT_FILLER = new Set(["اینم", "اینه", "اینو", "اینا", "اونم", "بفرما", "بفرمایید", "بیا", "بیاین", "فرستادم", "گذاشتم", "همینه", "ایناهاش", "بچها", "دوستان"]);
+
+async function fileIdOf(env, chatId, messageId) {
+  const row = await env.DB.prepare("SELECT id FROM group_files WHERE chat_id = ? AND message_id = ?").bind(String(chatId), messageId).first();
+  return row ? row.id : null;
+}
+
+// کلمه‌ها به فایل اضافه می‌شن و متن (اگه کپشن معنی‌دار نداشت) کپشنش می‌شه تا روی دکمه هم بیاد
+async function addFileLabel(env, fileId, tokens, text) {
+  if (!fileId || !tokens || !tokens.length) return false;
+  for (const t of tokens) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, fileId).run();
+  }
+  const row = await env.DB.prepare("SELECT caption FROM group_files WHERE id = ?").bind(fileId).first();
+  if (row && weakFileName(captionHead(row.caption))) {
+    const line = String(text || "").split("\n")[0].trim().slice(0, 200);
+    await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(line, fileId).run();
+  }
+  return true;
+}
+
+// پیام متنی گروه: اگه فرستنده‌ش تازه فایل بی‌نشون فرستاده، همین پیام نشون اون فایل(ها) می‌شه.
+// فقط اولین پیام متنی بعد از فایل حساب می‌شه (چه به درد بخوره چه نه)، تا گپ بعدی روی فایل نیفته.
+export async function attachPendingText(env, msg) {
+  if (!msg.from || msg.from.is_bot || !msg.text) return false;
+  const { results } = await env.DB.prepare(
+    "SELECT file_id, at_utc FROM group_pending WHERE chat_id = ? AND user_id = ? LIMIT 10"
+  ).bind(String(msg.chat.id), msg.from.id).all();
+  if (!results.length) return false;
+  await env.DB.prepare("DELETE FROM group_pending WHERE chat_id = ? AND user_id = ?").bind(String(msg.chat.id), msg.from.id).run();
+  const now = msg.date || nowS();
+  const toks = hintTokens(msg.text);
+  if (!toks) return false;
+  let n = 0;
+  for (const r of results) if (now - r.at_utc <= PENDING_SECS && (await addFileLabel(env, r.file_id, toks, msg.text))) n += 1;
+  return n > 0;
+}
+
+// /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
+export async function handleTagCommand(env, msg, arg, isAdminUser) {
+  const r = msg.reply_to_message;
+  const doc = r && groupDocOf(r);
+  const allowed = isAdminUser || (r && r.from && msg.from && r.from.id === msg.from.id);
+  const toks = tokensOf(arg || "");
+  if (!doc || !allowed || !toks.length) {
+    if (doc && allowed) {
+      await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: msg.message_id, text: "روی فایل ریپلای کن و بنویس: /tag درس استاد\nمثلاً: /tag ریاضی ۱ حسن زاده" });
+    }
+    return false;
+  }
+  let id = await fileIdOf(env, msg.chat.id, r.message_id);
+  if (!id) {
+    await indexFile(env, { source: "group", chat_id: msg.chat.id, message_id: r.message_id, file_name: doc.file_name, caption: r.caption || "", file_key: doc.file_key, date_utc: r.date || nowS() });
+    id = await fileIdOf(env, msg.chat.id, r.message_id);
+  }
+  if (!id) return false;
+  for (const t of toks) {
+    await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, id).run();
+  }
+  // برچسب دستی همیشه کپشن دکمه می‌شه
+  await env.DB.prepare("UPDATE group_files SET caption = ? WHERE id = ?").bind(String(arg).trim().slice(0, 200), id).run();
+  await tg(env, "sendMessage", { chat_id: msg.chat.id, reply_to_message_id: r.message_id, disable_notification: true, text: `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}` });
+  return true;
 }
 
 // جستجو: هر کلمه با پیشوند روی کلید اصلی؛ فایلی که همه‌ی کلمه‌ها (یا برای ۳+ کلمه، همه جز یکی) رو داره

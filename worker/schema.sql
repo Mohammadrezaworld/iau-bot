@@ -408,3 +408,11 @@ CREATE TABLE IF NOT EXISTS group_file_tokens (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS group_file_tokens_file ON group_file_tokens (file_id);
 CREATE INDEX IF NOT EXISTS group_files_key ON group_files (file_key, id);
+-- فایل گروه با اسم نامفهوم و بی‌کپشن: منتظر پیام متنی بعدی همون فرستنده (حداکثر ۳ دقیقه)
+CREATE TABLE IF NOT EXISTS group_pending (
+  chat_id  TEXT NOT NULL,
+  user_id  INTEGER NOT NULL,
+  file_id  INTEGER NOT NULL,
+  at_utc   INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, user_id, file_id)
+) WITHOUT ROWID;

@@ -221,6 +221,38 @@ await G.indexFile(env, { source: "group", chat_id: "-100555", message_id: 820, f
 sent.length = 0; await text(318, "جزوه OS کسی داره؟", 4018);
 ok("a request for OS finds the سیستم عامل file", replies()[0]?.reply_markup?.inline_keyboard?.some((r) => r[0].url === "https://t.me/c/555/820"));
 
+// فایل بی‌نشون (اسم نامفهوم، بی‌کپشن): پیام بعدی فرستنده، ریپلای به پرسش، یا /tag
+const docAs = (uid, id, file_name, caption, key, extra = {}) =>
+  hook({ message: { message_id: id, date: 1000, chat: GROUP, from: { id: uid }, caption, document: { file_name, mime_type: "application/pdf", file_unique_id: key }, ...extra } });
+const textAt = (uid, t, id, date, extra = {}) => hook({ message: { message_id: id, date, chat: GROUP, from: { id: uid }, text: t, ...extra } });
+const tokensFor = (mid) => raw.prepare("SELECT token FROM group_file_tokens WHERE file_id = (SELECT id FROM group_files WHERE chat_id = '-100555' AND message_id = ?) ORDER BY token").all(mid).map((r) => r.token);
+const capOf = (mid) => raw.prepare("SELECT caption FROM group_files WHERE chat_id = '-100555' AND message_id = ?").get(mid)?.caption;
+ok("unclear name + no caption needs a label; clear name does not", G.needsLabel("CamScanner 12-28-2023.pdf", "") && !G.needsLabel("مدار منطقی.pdf", "") && !G.needsLabel("IMG_1.pdf", "جزوه فیزیک"));
+ok("hint text: filler words dropped, question/command/long text ignored", eq(G.hintTokens("اینم جزوه ریاضی"), ["ریاضی"]) && G.hintTokens("مرسی") === null && G.hintTokens("/week") === null && G.hintTokens("کی امتحان داریم؟") === null);
+await docAs(401, 5001, "CamScanner 01-02-2025 10.11.pdf", "", "kp1");
+sent.length = 0; await textAt(401, "اینم جزوه معادلات استاد رفعتی", 5002, 1060);
+ok("sender's next text labels the unclear file", tokensFor(5001).includes("معادلات") && tokensFor(5001).includes("رفعتی") && capOf(5001) === "اینم جزوه معادلات استاد رفعتی");
+ok("labelling is silent", replies().length === 0);
+await docAs(402, 5003, "IMG_2231.pdf", "", "kp2");
+await textAt(402, "جزوه زیست کسی داره؟", 5004, 1300); // بیشتر از ۳ دقیقه و پرسش
+ok("text after 3 minutes or a request does not label the file", !tokensFor(5003).includes("زیست"));
+await docAs(403, 5005, "1_2910290999.pdf", "", "kp3");
+await textAt(403, "مرسی", 5006, 1010);
+await textAt(403, "جزوه سیگنال", 5007, 1020);
+ok("only the first text after the file counts", !tokensFor(5005).includes("سیگنال"));
+await docAs(404, 5008, "scan 3.pdf", "", "kp4", { reply_to_message: { message_id: 4990, from: { id: 77 }, text: "جزوه مدار الکتریکی کسی داره؟" } });
+ok("file sent as a reply to a request takes the request's words", tokensFor(5008).includes("الکتریکی"));
+await docAs(405, 5009, "1_2910291111.pdf", "", "kp5");
+sent.length = 0;
+await hook({ message: { message_id: 5010, date: 1100, chat: GROUP, from: { id: 405 }, text: "/tag ریاضی ۱ حسن زاده", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
+ok("/tag by the file's sender adds words and label", tokensFor(5009).includes("حسن") && capOf(5009) === "ریاضی ۱ حسن زاده" && replies().some((r) => r.reply_to_message_id === 5009));
+ok("/tag message is deleted", sent.some((x) => x.m === "deleteMessage" && x.message_id === 5010));
+sent.length = 0;
+await hook({ message: { message_id: 5011, date: 1200, chat: GROUP, from: { id: 499 }, text: "/tag تقلب", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
+ok("/tag by someone else (not admin) is ignored", !tokensFor(5009).includes("تقلب") && replies().length === 0);
+await hook({ message: { message_id: 5012, date: 1200, chat: GROUP, from: { id: 5 }, text: "/tag فیزیک ۲ استاد نوری", reply_to_message: { message_id: 4800, date: 900, from: { id: 406 }, document: { file_name: "old.pdf", mime_type: "application/pdf", file_unique_id: "kp6" } } } });
+ok("/tag by admin on an unindexed file indexes and labels it", tokensFor(4800).includes("نوری"));
+
 // ۱۲. پیام‌های قبلی گروه بی‌تغییر: دستور /week هنوز کار می‌کنه
 sent.length = 0; await text(311, "زوج یا فرد؟", 4011);
 ok("parity question still answered", replies().some((x) => /هفته/.test(x.text || "")));

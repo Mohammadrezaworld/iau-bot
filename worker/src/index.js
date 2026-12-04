@@ -2,7 +2,7 @@
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
 import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
-import { groupDocOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel } from "./group_files.js";
+import { groupDocOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
 import { processReminders, handleReminderCallback } from "./reminders.js";
 import { handleCallback } from "./wizard.js";
@@ -203,6 +203,16 @@ async function handleGroupMessage(env, msg) {
   if (groupDocOf(msg)) {
     await indexGroupMessage(env, msg);
     return;
+  }
+  // /tag روی فایل گروه (ادمین یا فرستنده‌ی فایل)؛ پیام دستور پاک می‌شه
+  if (cmd === "/tag" && msg.from && !msg.from.is_bot) {
+    const admin = await isAdmin(env, msg.from.id);
+    if (admin || (await takeCooldown(env, msg.from.id))) await handleTagCommand(env, msg, parseCmd(msg.text).arg, admin);
+    return tryDeleteMessage(env, msg.chat.id, msg.message_id);
+  }
+  // پیام متنی بعد از فایل بی‌نشون همون فرستنده: نشون اون فایل می‌شه (بی‌صدا؛ پیام بعدش مثل همیشه پردازش می‌شه)
+  if (msg.text && !cmd.startsWith("/")) {
+    await attachPendingText(env, msg).catch((err) => console.error("jozve_pending", err && err.message ? err.message : "unknown"));
   }
   // پرسش آزاد «جزوه‌ی … کسی داره؟»: لینک پست‌های پیدا‌شده ریپلای می‌شه؛ پیام کاربر پاک نمی‌شه
   if (!isQuestion && msg.from && !msg.from.is_bot) {
