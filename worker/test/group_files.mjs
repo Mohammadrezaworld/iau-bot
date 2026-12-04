@@ -301,15 +301,18 @@ await hook({ message: { message_id: 5013, date: 1300, chat: GROUP, from: { id: 5
   const before = tokensFor(4801).join(",");
   sent.length = 0; raw.prepare("DELETE FROM metro_messages").run();
   await hook({ message: { message_id: 5030, date: 1700, chat: GROUP, from: { id: 5 }, text: "/tag", reply_to_message: f } });
+  ok("empty /tag by an admin who didn't send the file: no help", replies().length === 0);
+  sent.length = 0;
+  await hook({ message: { message_id: 5033, date: 1700, chat: GROUP, from: { id: 407 }, text: "/tag", reply_to_message: f } });
   const help = replies()[0];
   ok("empty /tag: friendly help under the file, with an example and /untag", !!help && help.reply_to_message_id === 4801 && /\/tag ریاضی/.test(help.text) && /\/untag/.test(help.text) && tokensFor(4801).join(",") === before);
   ok("empty /tag help is auto-deleted later", raw.prepare("SELECT COUNT(*) AS n FROM metro_messages").get().n === 1);
-  sent.length = 0;
-  await hook({ message: { message_id: 5031, date: 1700, chat: GROUP, from: { id: 5 }, text: "/tag جزوه", reply_to_message: f } });
+  sent.length = 0; raw.prepare("DELETE FROM user_cooldowns").run();
+  await hook({ message: { message_id: 5031, date: 1800, chat: GROUP, from: { id: 407 }, text: "/tag جزوه", reply_to_message: f } });
   ok("/tag with only «جزوه» also gets the help", replies().length === 1 && replies()[0].text === G.TAG_HELP);
   sent.length = 0;
   await hook({ message: { message_id: 5032, date: 1700, chat: GROUP, from: { id: 498 }, text: "/tag", reply_to_message: f } });
-  ok("empty /tag by someone not allowed: no reply", replies().length === 0);
+  ok("empty /tag by someone else: no reply", replies().length === 0);
 }
 
 // روشن/خاموش ربات جزوه (فقط مالک)
