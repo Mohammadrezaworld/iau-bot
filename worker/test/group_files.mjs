@@ -357,10 +357,12 @@ ok("parity question still answered", replies().some((x) => /هفته/.test(x.tex
   ok("no book for the course: notes still shown, and they don't count as a book", dsBook.length > 0 && !dsBook.some((r) => G.matchesKind(r, "book")));
 }
 
-// ۱۴. کتاب پیدا نشد: یه خط می‌گه و فایل‌های همون درس رو نشون می‌ده
+// ۱۴. کتاب پیدا نشد: بی‌صدا (جزوه جای کتاب نشون داده نمی‌شه)
 await docAs(700, 7000, "جزوه ساختمان داده.pdf", "", "ds7000");
 sent.length = 0; await text(701, "کتاب ساختمان داده کسی داره؟", 7001);
-ok("missing kind: one line says so, buttons still come", replies().length === 1 && /^کتاب این درس پیدا نشد/.test(replies()[0].text) && replies()[0].reply_markup.inline_keyboard.length >= 1);
+ok("book asked but none for the course: no reply", replies().length === 0);
+sent.length = 0; await text(709, "جزوه ساختمان داده کسی داره؟", 7009);
+ok("same course as جزوه still answers", replies().length === 1);
 
 // ۱۵. عکس نمونه سوال: فقط عکسی که جواب یه درخواسته (یا کپشنش نوع فایل رو می‌گه) ثبت می‌شه
 {

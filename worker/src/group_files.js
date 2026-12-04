@@ -384,7 +384,7 @@ export function requestKind(text) {
   if (/(^| )(کتاب|منبع|منابع)/.test(t)) return "book";
   return "jozve";
 }
-// فایل از همون نوعی هست که خواسته شده؟ (برای خط «… پیدا نشد» بالای دکمه‌ها)
+// فایل از همون نوعی هست که خواسته شده؟ (کتاب/تمرین نبود → بی‌صدا)
 export function matchesKind(r, kind) {
   const k = fileKinds(r);
   if (kind === "exercise") return k.has("exercise") || k.has("answer");
@@ -493,11 +493,10 @@ export async function answerJozveRequest(env, msg, terms) {
   const kind = requestKind(msg.text || msg.caption || "");
   const found = await searchFiles(env, terms, kind);
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
-  // نوع خواسته‌شده (کتاب/تمرین/نمونه سوال) نبود ولی فایل همون درس هست: یه خط می‌گه و بقیه رو نشون می‌ده
-  const MISSING = { book: "کتاب", exercise: "تمرین", exam: "نمونه سوال" };
-  const header = MISSING[kind] && !found.some((r) => matchesKind(r, kind))
-    ? `${MISSING[kind]} این درس پیدا نشد؛ این‌ها از همین درسن:`
-    : "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
+  // کتاب/تمرین خواسته شده ولی از اون نوع هیچی نیست: بی‌صدا (مالک: جزوه جای کتاب نشون داده نشه).
+  // نمونه سوال مثل قبل: اگه نبود جزوه‌ی همون درس میاد.
+  if ((kind === "book" || kind === "exercise") && !found.some((r) => matchesKind(r, kind))) return false;
+  const header = "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))
     .filter((x) => x.url)
