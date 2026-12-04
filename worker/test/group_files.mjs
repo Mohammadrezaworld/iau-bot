@@ -307,11 +307,15 @@ ok("parity question still answered", replies().some((x) => /هفته/.test(x.tex
   const lab = await names("جزوه آز فیزیک ۲ کسی داره؟");
   ok("آز فیزیک ۲ finds only the lab files", lab.length === 2 && lab.every((n) => /آز|آزمایشگاه/.test(n)));
   ok("آزمایشگاه فیزیک ۲ is the same as آز", eq((await names("جزوه آزمایشگاه فیزیک ۲ کسی داره؟")).sort(), lab.slice().sort()));
+  ok("آز ساختمان داده with no lab file → nothing (not the course notes)", (await names("جزوه آز سیستم عامل کسی داره؟")).length === 0 && (await names("جزوه آزمایشگاه ساختمان داده کسی داره؟")).length === 0);
+  await add("برنامه_آزمایشگاه‌ها_نرم_افزار_مهر.pdf");
+  ok("a lab timetable is not a lab jozve", (await names("جزوه آزمایشگاه مهندسی نرم افزار کسی داره؟")).length === 0);
   ok("از without madda is a preposition, not a lab", eq(G.parseJozveRequest("کسی جزوه از فیزیک ۲ داره؟"), ["فیزیک", "2"]));
   ok("a course chart is not a jozve", (await names("جزوه مهندسی نرم افزار کسی داره؟")).length === 0);
   const ds = await names("جزوه ساختمان داده کسی داره؟");
   ok("same button label shown once, notes before exam samples", ds.length === 2 && ds[1] === "نمونه سوال ساختمان داده.pdf");
   ok("نمونه سوال puts exam samples first", (await names("نمونه سوال ساختمان داده کسی داره؟"))[0] === "نمونه سوال ساختمان داده.pdf");
+  ok("مدارهای واسط / ریزپردازنده و زبان اسمبلی / سیگنال‌ها و سیستم‌ها canonical", eq(G.tokensOf("ریزپردازنده و زبان اسمبلی"), G.tokensOf("میکرو")) && eq(G.tokensOf("سیگنال‌ها و سیستم‌ها"), ["سیگنال"]) && eq(G.tokensOf("هوش مصنوعی و سیستم‌های خبره"), G.tokensOf("AI")));
   ok("official curriculum names match everyday names", [
     ["برنامه‌سازی پیشرفته", "برنامه نویسی پیشرفته"], ["مدارهای الکتریکی و الکترونیکی", "مدار الکتریکی"],
     ["داده‌کاوی", "data mining"], ["شبکه‌های کامپیوتری", "شبکه"], ["طراحی سیستم‌های دیجیتال", "سیستم دیجیتال"],
