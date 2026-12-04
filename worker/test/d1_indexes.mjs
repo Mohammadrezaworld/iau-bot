@@ -40,6 +40,8 @@ ok("file caption read uses group_files primary key", gp3.includes("PRIMARY KEY")
 const bmiss = plan("SELECT id, chat_id, message_id FROM group_files WHERE course > '' AND source = 'group' AND id NOT IN (SELECT file_id FROM group_file_backup) LIMIT 1");
 ok("tagged-without-backup uses group_files_course", bmiss.includes("group_files_course") && !/SCAN group_files\b/.test(bmiss));
 const bdue = plan("SELECT file_id, orig_chat, orig_msg_id, backup_chat, backup_msg_id FROM group_file_backup WHERE moved_msg_id = 0 AND checked_utc < ? ORDER BY checked_utc LIMIT ?", 1, 2);
+const bin = plan("UPDATE group_file_backup SET checked_utc = ? WHERE file_id IN (?,?,?)", 1, 1, 2, 3);
+ok("batch checked_utc update uses primary key", !bin.includes("SCAN"));
 ok("backup probe due uses group_file_backup_due", bdue.includes("group_file_backup_due") && !bdue.includes("SCAN"));
 // /tag دوباره و /untag: پاک‌کردن کلمه‌های یه فایل و خود فایل
 const gdt = plan("DELETE FROM group_file_tokens WHERE file_id = ?", 1);
