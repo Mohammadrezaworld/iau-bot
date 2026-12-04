@@ -806,20 +806,24 @@ export async function checkTaggedBackups(env, now = nowS(), force = false) {
     return out;
   }
   // یکی یا چندتا پاک شدن: دسته نصف می‌شه تا همون‌ها پیدا بشن (هر نصف ۲ درخواست؛ سقف بودجه، بقیه ساعت بعد)
+  // فقط نصف اول کپی می‌شه؛ کمبود نصف دوم از کمبود کل معلومه (هر سطح ۲ درخواست، ۹۰ فایل ≈ ۷ سطح)
   let budget = BACKUP_SPLIT_BUDGET;
   const alive = [];
   const gone = [];
-  const stack = [rows.slice(0, Math.ceil(rows.length / 2)), rows.slice(Math.ceil(rows.length / 2))];
-  while (stack.length && budget >= 2) {
-    const part = stack.pop();
-    if (!part.length) continue;
+  const stack = [{ part: rows, missing: rows.length - copies.length }];
+  while (stack.length) {
+    const { part, missing } = stack.pop();
+    if (!missing) { alive.push(...part); continue; }
+    if (missing === part.length) { gone.push(...part); continue; }
+    if (budget < 2) continue; // بقیه ساعت بعد (checked_utc عوض نمی‌شه)
     budget -= 2;
-    const c = await copyBatch(env, bc, chat, part.map((b) => b.orig_msg_id));
+    const left = part.slice(0, Math.ceil(part.length / 2));
+    const right = part.slice(left.length);
+    const c = await copyBatch(env, bc, chat, left.map((b) => b.orig_msg_id));
     if (!c) break;
     await deleteBatch(env, bc, c);
-    if (c.length === part.length) alive.push(...part);
-    else if (part.length === 1) gone.push(part[0]);
-    else stack.push(part.slice(0, Math.ceil(part.length / 2)), part.slice(Math.ceil(part.length / 2)));
+    const ml = left.length - c.length;
+    stack.push({ part: left, missing: ml }, { part: right, missing: missing - ml });
   }
   if (alive.length) {
     const ids = alive.map((b) => b.file_id);
