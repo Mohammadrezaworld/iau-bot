@@ -12,7 +12,7 @@
 // ۴. بعد از بررسی و تأیید: cd worker && npx wrangler d1 execute iaut-db --remote --file=../group_import.sql
 //    (شناسه‌ی گروه فرق داره؟ --chat-id -100xxxxxxxxxx)
 import { readFileSync, writeFileSync } from "node:fs";
-import { groupDocOf, fileTokens, weakFileName, isBulletin } from "../src/group_files.js";
+import { groupDocOf, fileTokens, weakFileName, isBulletin, nameKey } from "../src/group_files.js";
 
 const args = process.argv.slice(2);
 const opt = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
@@ -134,6 +134,10 @@ for (const m of data.messages || []) {
   }
   for (const t of fileTokens({ file_name: doc.file_name, caption, course, professor })) {
     out.push(`INSERT OR IGNORE INTO group_file_tokens (token, file_id) SELECT ${q(t)}, id FROM group_files WHERE ${where(id)};`);
+  }
+  // حجم و اسم برای تشخیص فایل تکراری در /tag (اکسپورت شناسه‌ی یکتای فایل نداره)
+  if (Number(m.file_size) > 0) {
+    out.push(`INSERT OR IGNORE INTO group_file_meta (file_id, file_size, name_key) SELECT id, ${Number(m.file_size)}, ${q(nameKey(doc.file_name))} FROM group_files WHERE ${where(id)};`);
   }
   n += 1;
   // فهرست بررسی دستی: اسم عددی/نامفهوم یا بدون کپشن

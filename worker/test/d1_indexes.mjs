@@ -81,4 +81,10 @@ const jrmsel = plan("SELECT id, channel_msg_id FROM jozve_files WHERE id = ?", 1
 ok("/jozve_remove row read uses primary key", !jrmsel.includes("SCAN"));
 const ccat = plan("SELECT category FROM course_categories WHERE course = ?", "x");
 ok("content manage category lookup uses course_categories primary key", !ccat.includes("SCAN"));
+// /tag تکراری: همون فایل با شناسه‌ی تلگرام یا اسم و حجم
+const dk = plan("SELECT * FROM group_files WHERE file_key = ? AND id != ? AND course != '' ORDER BY id LIMIT 1", "k", 1);
+ok("tag duplicate by file_key uses group_files_key", dk.includes("group_files_key") && !dk.includes("SCAN"));
+const dm = plan(`SELECT g.* FROM group_file_meta m JOIN group_files g ON g.id = m.file_id
+     WHERE m.name_key = ? AND m.file_size = ? AND m.file_id != ? AND g.course != '' ORDER BY g.id LIMIT 1`, "x", 5, 1);
+ok("tag duplicate by name+size uses group_file_meta_name", dm.includes("group_file_meta_name") && !/SCAN (m|group_file_meta)\b/.test(dm) && !/SCAN g\b|SCAN group_files\b/.test(dm));
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);
