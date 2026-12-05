@@ -87,4 +87,12 @@ ok("tag duplicate by file_key uses group_files_key", dk.includes("group_files_ke
 const dm = plan(`SELECT g.* FROM group_file_meta m JOIN group_files g ON g.id = m.file_id
      WHERE m.name_key = ? AND m.file_size = ? AND m.file_id != ? AND g.course != '' ORDER BY g.id LIMIT 1`, "x", 5, 1);
 ok("tag duplicate by name+size uses group_file_meta_name", dm.includes("group_file_meta_name") && !/SCAN (m|group_file_meta)\b/.test(dm) && !/SCAN g\b|SCAN group_files\b/.test(dm));
+// لاگ تگ
+for (const [n, q, a] of [
+  ["tag log newest page", "SELECT * FROM group_tag_log WHERE id > ? ORDER BY id DESC LIMIT ?", [0, 9]],
+  ["tag log older page", "SELECT * FROM group_tag_log WHERE id < ? ORDER BY id DESC LIMIT ?", [50, 9]],
+  ["tag log prune", "DELETE FROM group_tag_log WHERE id <= ?", [5]],
+  ["tag log row", "SELECT * FROM group_tag_log WHERE id = ?", [5]],
+  ["tag still live check", "SELECT 1 FROM group_files WHERE id = ? AND course = ?", [1, "x"]],
+]) { const pl = plan(q, ...a); ok(`${n} uses primary key`, !pl.includes("SCAN")); }
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

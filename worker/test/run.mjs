@@ -25,6 +25,7 @@ const SUITES = [
   "callback_ack_handlers.mjs", // پاسخ زودهنگام callbackهای keyword، holiday و جوزوه
   "event_list_kind.mjs", // لیست رویدادهای ادمین: نوع رویداد تکراری نشان داده نمی‌شه
   "menu_tagged.mjs", // فایل‌های /tag گروه زیر درس در منوی پیوی
+  "tag_log_guard.mjs", // /tag بی‌درس رد می‌شه؛ لاگ تگ در مدیریت محتوای مالک با حذف
   "tag_duplicate.mjs", // /tag روی فایل تکراری (فوروارد/دوباره فرستادن): «قبلاً ثبت شده»
   "tag_backup.mjs", // بکاپ /tag در کانال خصوصی؛ انتقال به iautcloud فقط وقتی پست گروه پاک شده
   "dm_search.mjs", // پیوی: «جزوه X» تایپی → لینک از ایندکس گروه؛ پیدا نشد → منو

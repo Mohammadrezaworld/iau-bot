@@ -415,6 +415,18 @@ CREATE TABLE IF NOT EXISTS group_file_meta (
   name_key   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS group_file_meta_name ON group_file_meta (name_key, file_size);
+-- لاگ /tag و /untag گروه برای مدیریت محتوای مالک (۳۰۰ تای آخر)
+CREATE TABLE IF NOT EXISTS group_tag_log (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  at_utc      INTEGER NOT NULL,
+  user_id     INTEGER NOT NULL,
+  user_name   TEXT NOT NULL DEFAULT '',
+  file_id     INTEGER NOT NULL,
+  chat_id     TEXT NOT NULL,
+  message_id  INTEGER NOT NULL,
+  action      TEXT NOT NULL,
+  label       TEXT NOT NULL DEFAULT ''
+);
 -- فایل‌های تگ‌خورده (/tag) برای منوی پیوی
 CREATE INDEX IF NOT EXISTS group_files_course ON group_files (course);
 
