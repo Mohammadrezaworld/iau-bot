@@ -60,6 +60,13 @@ await hook({ update_id: upd++, message: other });
 await hook({ update_id: upd++, message: { message_id: 401, date: 4001, chat: GROUP, from: { id: 404 }, text: "/tag جزوه مدار استاد Y", reply_to_message: other } });
 ok("same name, different size is a different file and gets tagged", tagged().some((r) => r.message_id === 400) && acks().some((t) => t.startsWith("🏷 ثبت شد")));
 
+// ۴ب) حجم یکسان ولی اسم دیگه → فایل جدا
+sent.length = 0;
+const sameSize = { message_id: 500, date: 4100, chat: GROUP, from: { id: 405 }, document: { file_name: "جزوه ریاضی.pdf", mime_type: "application/pdf", file_unique_id: "U11", file_size: 123456 } };
+await hook({ update_id: upd++, message: sameSize });
+await hook({ update_id: upd++, message: { message_id: 501, date: 4101, chat: GROUP, from: { id: 405 }, text: "/tag جزوه ریاضی ۱", reply_to_message: sameSize } });
+ok("same size, different name is a different file and gets tagged", tagged().some((r) => r.message_id === 500) && !acks().some((t) => t.startsWith("📌")));
+
 // ۵) تگ دوباره‌ی خود نسخه‌ی اصلی همچنان کار می‌کنه
 sent.length = 0;
 await hook({ update_id: upd++, message: { message_id: 102, date: 5000, chat: GROUP, from: { id: 401 }, text: "/tag نمونه سوال ساختمان داده استاد جباری ۱۴۰۴", reply_to_message: orig } });
