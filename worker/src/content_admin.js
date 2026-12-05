@@ -13,7 +13,7 @@ import {
   TABLE, LABEL, TITLE, EMPTY, EXAM_WORD, MAX_NAME_BYTES, MAX_CATEGORY_BYTES, DEFAULT_CATEGORY,
   parseCaption, handleJozvePost,
 } from "./jozve.js";
-import { dropChannelIndex, syncChannelIndex } from "./group_files.js";
+import { dropChannelIndex, syncChannelIndex, removeGroupFile, fileLink } from "./group_files.js";
 
 const PAGE = 8;
 const FIRST_PAGE = 9007199254740991; // «همه‌ی شناسه‌ها کوچک‌تر از این» = صفحه‌ی اول (جدیدترین‌ها)
@@ -80,7 +80,7 @@ function kindsView() {
   const b = (kind) => ({ text: LABEL[kind], callback_data: `cm:lb:${LETTER[kind]}:${FIRST_PAGE}` });
   return {
     text: "🗂 مدیریت محتوا — نوع رو انتخاب کن:",
-    markup: { inline_keyboard: [[b("note"), b("exam")], [b("book"), b("course"), b("channel")], [{ text: "بستن", callback_data: "cm:x" }]] },
+    markup: { inline_keyboard: [[b("note"), b("exam")], [b("book"), b("course"), b("channel")], [{ text: "🏷 تگ‌های گروه", callback_data: "cm:tl:0" }], [{ text: "بستن", callback_data: "cm:x" }]] },
   };
 }
 
@@ -132,6 +132,35 @@ async function itemView(env, kind, row, note = "") {
   for (let k = 0; k < edits.length; k += 2) rows.push(edits.slice(k, k + 2));
   rows.push([{ text: "🗑 حذف", callback_data: `cm:d:${L}:${row.id}` }, { text: "بازگشت", callback_data: `cm:lb:${L}:${row.id + 1}` }]);
   return { text: lines.join("\n"), markup: { inline_keyboard: rows } };
+}
+
+// لاگ /tag و /untag گروه (جدیدترین اول، صفحه‌ای با کلید شناسه)؛ هر تگی که هنوز ثبته دکمه‌ی حذف داره
+export const TAG_LOG_PAGE = 8;
+const tehranTime = (t) => new Date(t * 1000).toLocaleString("fa-IR", { timeZone: "Asia/Tehran", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+async function tagLogView(env, before, note = "") {
+  const sql = before > 0
+    ? "SELECT * FROM group_tag_log WHERE id < ? ORDER BY id DESC LIMIT ?"
+    : "SELECT * FROM group_tag_log WHERE id > ? ORDER BY id DESC LIMIT ?";
+  const { results } = await env.DB.prepare(sql).bind(before > 0 ? before : 0, TAG_LOG_PAGE + 1).all();
+  const more = results.length > TAG_LOG_PAGE;
+  const rows = results.slice(0, TAG_LOG_PAGE);
+  const back = [{ text: "بازگشت", callback_data: "cm:k" }];
+  if (!rows.length) return { text: `${note}🏷 هنوز تگی ثبت نشده.`, markup: { inline_keyboard: [back] } };
+  const lines = [];
+  const buttons = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const live = r.action === "tag" && await env.DB.prepare("SELECT 1 FROM group_files WHERE id = ? AND course = ?").bind(r.file_id, r.label).first();
+    const link = fileLink(env, { source: "group", chat_id: r.chat_id, message_id: r.message_id });
+    const mark = r.action === "tag" ? (live ? "🏷" : "▫️") : "🗑";
+    lines.push(`${i + 1}. ${mark} ${r.label || "—"}\n   ${r.user_name} · ${tehranTime(r.at_utc)}${link ? `\n   ${link}` : ""}`);
+    if (live) buttons.push({ text: `🗑 ${i + 1}`, callback_data: `cm:tu:${r.id}` });
+  }
+  const kb = [];
+  for (let i = 0; i < buttons.length; i += 4) kb.push(buttons.slice(i, i + 4));
+  if (more) kb.push([{ text: "قدیمی‌تر »", callback_data: `cm:tl:${rows[rows.length - 1].id}` }]);
+  kb.push(back);
+  return { text: `${note}🏷 تگ‌های گروه (🏷 ثبت · 🗑 حذف‌شده · ▫️ عوض/پاک‌شده)\n\n${lines.join("\n")}`, markup: { inline_keyboard: kb } };
 }
 
 // ویرایش پنل؛ اگه نشد (پیام خیلی قدیمی و…)، پیام تازه
@@ -336,6 +365,22 @@ export async function handleContentCallback(env, cq, ctx = null) {
   const id = Number(parts[3]);
 
   if (op === "x") return tryDeleteMessage(env, chatId, msgId);
+  // لاگ تگ‌ها: cm:tl:<قبل از id> · cm:tu:<log id> پرسش حذف · cm:ty:<log id> حذف از جزوه‌ها
+  if (op === "tl" && Number.isSafeInteger(Number(parts[2]))) return show(env, chatId, msgId, await tagLogView(env, Number(parts[2])));
+  if ((op === "tu" || op === "ty") && Number.isSafeInteger(Number(parts[2]))) {
+    const log = await env.DB.prepare("SELECT * FROM group_tag_log WHERE id = ?").bind(Number(parts[2])).first();
+    const live = log && log.action === "tag" && await env.DB.prepare("SELECT 1 FROM group_files WHERE id = ? AND course = ?").bind(log.file_id, log.label).first();
+    if (!live) return show(env, chatId, msgId, await tagLogView(env, 0, "این تگ دیگه ثبت نیست.\n\n"));
+    if (op === "tu") {
+      return show(env, chatId, msgId, {
+        text: `حذف «${log.label}» از جزوه‌ها؟\nپست گروه می‌مونه، فقط از جستجو و منو برداشته می‌شه.`,
+        markup: { inline_keyboard: [[{ text: "بله، حذف", callback_data: `cm:ty:${log.id}` }, { text: "انصراف", callback_data: "cm:tl:0" }]] },
+      });
+    }
+    await removeGroupFile(env, log.file_id);
+    await audit(env, userId, "tag_remove", `group_files:${log.file_id}:${log.message_id}`);
+    return show(env, chatId, msgId, await tagLogView(env, 0, `🗑 حذف شد: ${log.label}\n\n`));
+  }
   if (op === "k") return show(env, chatId, msgId, kindsView());
   if ((op === "lb" || op === "la") && kind && Number.isSafeInteger(id)) return show(env, chatId, msgId, await listView(env, kind, op === "la" ? "a" : "b", id));
 

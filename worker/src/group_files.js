@@ -2,6 +2,7 @@
 // و وقتی کسی بپرسه «جزوه‌ی مدار کسی داره؟» ربات لینک حداکثر ۳ پست پیدا‌شده رو ریپلای می‌کنه.
 // فایل‌های کانال جزوه (jozve_files و exam_files) هم توی همین ایندکس هستن (source = 'channel').
 // جستجو متنیه (توکن + پیشوند)، نه معنایی؛ هر کوئری با PRIMARY KEY جدول توکن‌ها اجرا می‌شه (بدون SCAN).
+import { COURSE_NAMES } from "./course_vocab.js";
 import { tg } from "./telegram.js";
 
 const FILE_EXT = new Set(["pdf", "doc", "docx", "ppt", "pptx", "zip", "rar", "7z", "xls", "xlsx"]);
@@ -402,13 +403,49 @@ export async function handleUntagCommand(env, msg, isAdminUser) {
     await tempAck(env, msg.chat.id, r.message_id, "این فایل توی جزوه‌ها ثبت نشده بود.");
     return false;
   }
+  const row = await env.DB.prepare("SELECT course FROM group_files WHERE id = ?").bind(id).first();
+  await removeGroupFile(env, id);
+  await logTag(env, msg, id, r.message_id, "untag", row ? row.course : "");
+  await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
+  return true;
+}
+
+// حذف فایل از جزوه‌ها (پست گروه می‌مونه): ایندکس، کلمه‌ها، حجم و بکاپ
+export async function removeGroupFile(env, id) {
   await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_file_meta WHERE file_id = ?").bind(id).run();
   await dropBackup(env, id);
-  await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
-  return true;
 }
+
+// لاگ /tag و /untag برای «مدیریت محتوا»ی مالک؛ فقط ۳۰۰ تای آخر نگه داشته می‌شه
+export const TAG_LOG_KEEP = 300;
+async function logTag(env, msg, fileId, fileMsgId, action, label) {
+  const u = msg.from || {};
+  const name = [u.first_name, u.last_name].filter(Boolean).join(" ") || (u.username ? `@${u.username}` : String(u.id || ""));
+  const ins = await env.DB.prepare(
+    "INSERT INTO group_tag_log (at_utc, user_id, user_name, file_id, chat_id, message_id, action, label) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(msg.date || nowS(), u.id || 0, name.slice(0, 64), fileId || 0, String(msg.chat.id), fileMsgId, action, String(label || "").slice(0, 200)).run();
+  const last = ins && ins.meta ? Number(ins.meta.last_row_id) : 0;
+  if (last > TAG_LOG_KEEP) await env.DB.prepare("DELETE FROM group_tag_log WHERE id <= ?").bind(last - TAG_LOG_KEEP).run();
+}
+
+// برچسب باید اسم یه درس داشته باشه («آینده مهندسی کامپیوتر» و «سلام» ثبت نمی‌شن)؛ کلمه‌های کلی مثل «مهندسی» و «کامپیوتر» به تنهایی حساب نمی‌شن
+const GENERIC_COURSE_WORDS = new Set(["مهندسی", "کامپیوتر", "کامپیوتری", "سیستم", "طراحی", "مبانی", "اصول", "ازمایشگاه", "آزمایشگاه", "کارگاه", "عمومی",
+  "روش", "پیشرفته", "کاربرد", "کاربردهای", "فناوری", "اطلاعات", "مدیریت", "تاریخ", "اسلامی", "اسلام", "پیش", "رسمی", "نظری", "عملی", "سازمانی", "ساخت"]);
+let courseVocab = null;
+function courseWords() {
+  if (!courseVocab) {
+    courseVocab = new Set();
+    for (const n of COURSE_NAMES) for (const t of tokensOf(n)) if (!/^\d+$/.test(t) && !GENERIC_COURSE_WORDS.has(t)) courseVocab.add(t);
+  }
+  return courseVocab;
+}
+export function labelHasCourse(label) {
+  const v = courseWords();
+  return tokensOf(label).some((t) => v.has(t));
+}
+export const TAG_NO_COURSE = "❔ اسم درس توی برچسب نیست، ثبت نشد. مثال:\n/tag جزوه ریاضی ۱ استاد حسن زاده";
 
 // /tag درس استاد — ریپلای روی فایل گروه؛ ادمین یا خود فرستنده‌ی فایل. فایل ثبت‌نشده همین‌جا ثبت می‌شه.
 export async function handleTagCommand(env, msg, arg, isAdminUser) {
@@ -423,6 +460,11 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
       // راهنما موقته (۱۰ دقیقه) و زیر خود فایل میاد، چون پیام دستور ممکنه پاک بشه
       await tempAck(env, msg.chat.id, r.message_id, TAG_HELP, TAG_HELP_TTL);
     }
+    return false;
+  }
+  // برچسب بی‌درس (شوخی/اسپم): ادمین‌ها آزادن (درس تازه‌ای که توی فهرست نیست)
+  if (!isAdminUser && !labelHasCourse(arg)) {
+    await tempAck(env, msg.chat.id, r.message_id, TAG_NO_COURSE, TAG_HELP_TTL);
     return false;
   }
   let id = await fileIdOf(env, msg.chat.id, r.message_id);
@@ -452,6 +494,7 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   await env.DB.prepare("UPDATE group_files SET caption = ?, course = ? WHERE id = ?").bind(label, label, id).run();
   // بکاپ خصوصی (خطاش جلوی ثبت تگ رو نمی‌گیره؛ کران بعداً دوباره امتحان می‌کنه)
   try { await ensureBackup(env, id, msg.chat.id, r.message_id, label); } catch (e) { console.error("tag_backup_error", String(e && e.message || e).slice(0, 200)); }
+  await logTag(env, msg, id, r.message_id, "tag", label);
   await tempAck(env, msg.chat.id, r.message_id, `🏷 ثبت شد: ${String(arg).trim().slice(0, 100)}`);
   return true;
 }
