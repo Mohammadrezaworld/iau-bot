@@ -408,6 +408,13 @@ CREATE TABLE IF NOT EXISTS group_file_tokens (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS group_file_tokens_file ON group_file_tokens (file_id);
 CREATE INDEX IF NOT EXISTS group_files_key ON group_files (file_key, id);
+-- حجم و اسم یکسان‌شده‌ی فایل گروه، برای تشخیص فایل تکراری (فوروارد یا دوباره فرستادن) در /tag
+CREATE TABLE IF NOT EXISTS group_file_meta (
+  file_id    INTEGER PRIMARY KEY,
+  file_size  INTEGER NOT NULL,
+  name_key   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS group_file_meta_name ON group_file_meta (name_key, file_size);
 -- فایل‌های تگ‌خورده (/tag) برای منوی پیوی
 CREATE INDEX IF NOT EXISTS group_files_course ON group_files (course);
 

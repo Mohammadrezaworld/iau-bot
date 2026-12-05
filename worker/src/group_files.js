@@ -181,7 +181,7 @@ export function groupDocOf(msg) {
   const name = String(d.file_name || "");
   const ext = name.includes(".") ? name.split(".").pop().toLowerCase() : "";
   if (!FILE_EXT.has(ext) && !FILE_MIME.test(String(d.mime_type || ""))) return null;
-  return { file_name: name, file_key: String(d.file_unique_id || "") };
+  return { file_name: name, file_key: String(d.file_unique_id || ""), file_size: Number(d.file_size) || 0 };
 }
 
 // عکس گروه: فقط وقتی جواب یه درخواست («پایان ترم ریاضی کسی داره؟») باشه یا کپشنش نوع فایل رو بگه
@@ -189,7 +189,7 @@ export function groupDocOf(msg) {
 const PHOTO_CAPTION_KIND = /جزو|نمونه سوال|پایان ?ترم|میان ?ترم|امتحان|تمرین|حل ?المسائل/;
 function photoOf(msg) {
   const p = msg && Array.isArray(msg.photo) && msg.photo.length ? msg.photo[msg.photo.length - 1] : null;
-  return p ? { file_name: "", file_key: String(p.file_unique_id || "") } : null;
+  return p ? { file_name: "", file_key: String(p.file_unique_id || ""), file_size: Number(p.file_size) || 0 } : null;
 }
 export function groupPhotoOf(msg) {
   const p = photoOf(msg);
@@ -223,6 +223,35 @@ export function weakFileName(name) {
     .some((t) => (t.match(/\p{L}/gu) || []).length >= 3 && !GENERIC.has(t.replace(/\d+$/, "")));
 }
 
+// کلید اسم برای تشخیص فایل تکراری: اسم یکسان‌شده بدون «(1)» کپی دانلود
+export function nameKey(fileName) {
+  const n = String(fileName || "").replace(/\s*[(（]\s*[0-9۰-۹]{1,2}\s*[)）]\s*(?=\.[a-z0-9]{1,5}$|$)/i, "");
+  return normFa(n);
+}
+// حجم و کلید اسم (برای پیدا کردن همون فایل که دوباره فرستاده یا فوروارد شده)
+async function saveFileMeta(env, fileId, f) {
+  const size = Number(f.file_size) || 0;
+  if (!fileId || !size) return;
+  await env.DB.prepare("INSERT OR REPLACE INTO group_file_meta (file_id, file_size, name_key) VALUES (?, ?, ?)")
+    .bind(fileId, size, nameKey(f.file_name)).run();
+}
+// همون فایل که قبلاً با برچسب ثبت شده (شناسه‌ی یکتای تلگرام یکی، یا اسم و حجم یکی)؛ خود این پیام حساب نمی‌شه
+export async function findTaggedDuplicate(env, fileId, doc) {
+  if (doc.file_key) {
+    const r = await env.DB.prepare(
+      "SELECT * FROM group_files WHERE file_key = ? AND id != ? AND course != '' ORDER BY id LIMIT 1"
+    ).bind(doc.file_key, fileId || 0).first();
+    if (r) return r;
+  }
+  const size = Number(doc.file_size) || 0;
+  const key = nameKey(doc.file_name);
+  if (!size || !key) return null;
+  return env.DB.prepare(
+    `SELECT g.* FROM group_file_meta m JOIN group_files g ON g.id = m.file_id
+     WHERE m.name_key = ? AND m.file_size = ? AND m.file_id != ? AND g.course != '' ORDER BY g.id LIMIT 1`
+  ).bind(key, size, fileId || 0).first();
+}
+
 // ثبت یک فایل در ایندکس (تکراری بی‌اثره: UNIQUE(chat_id, message_id))
 export async function indexFile(env, f) {
   const tokens = fileTokens(f);
@@ -237,6 +266,7 @@ export async function indexFile(env, f) {
   for (const t of tokens) {
     await env.DB.prepare("INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)").bind(t, row.id).run();
   }
+  await saveFileMeta(env, row.id, f);
   // همان فایل که دوباره (مثلاً بی‌کپشن) فرستاده شده: کلمه‌های نسخه‌های قبلی رو هم می‌گیره تا جدیدترین لینک پیدا بشه
   if (f.file_key) {
     const { results: prev } = await env.DB.prepare(
@@ -267,7 +297,7 @@ export async function indexGroupMessage(env, msg) {
   if (!doc || isBulletin(doc.file_name, msg.caption)) return false;
   const ok = await indexFile(env, {
     source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
-    file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, date_utc: msg.date,
+    file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, file_size: doc.file_size, date_utc: msg.date,
   });
   if (!ok || !needsLabel(doc.file_name, msg.caption)) return ok;
   // فایل بی‌نشون: ۱) اگه جواب یه پیامه («جزوه ریاضی کسی داره؟») کلمه‌های همون پیام؛ ۲) وگرنه منتظر پیام بعدی فرستنده
@@ -374,6 +404,7 @@ export async function handleUntagCommand(env, msg, isAdminUser) {
   }
   await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await env.DB.prepare("DELETE FROM group_file_meta WHERE file_id = ?").bind(id).run();
   await dropBackup(env, id);
   await tempAck(env, msg.chat.id, r.message_id, "🗑 از جزوه‌ها حذف شد.");
   return true;
@@ -396,10 +427,18 @@ export async function handleTagCommand(env, msg, arg, isAdminUser) {
   }
   let id = await fileIdOf(env, msg.chat.id, r.message_id);
   if (!id) {
-    await indexFile(env, { source: "group", chat_id: msg.chat.id, message_id: r.message_id, file_name: doc.file_name, caption: r.caption || "", file_key: doc.file_key, date_utc: r.date || nowS() });
+    await indexFile(env, { source: "group", chat_id: msg.chat.id, message_id: r.message_id, file_name: doc.file_name, caption: r.caption || "", file_key: doc.file_key, file_size: doc.file_size, date_utc: r.date || nowS() });
     id = await fileIdOf(env, msg.chat.id, r.message_id);
   }
   if (!id) return false;
+  await saveFileMeta(env, id, doc);
+  // همون فایل قبلاً با برچسب ثبت شده (دوباره فرستاده یا فوروارد شده): ثبت دوم نمی‌شه، نسخه‌ی قبلی معرفی می‌شه
+  const dup = await findTaggedDuplicate(env, id, doc);
+  if (dup) {
+    const link = fileLink(env, dup);
+    await tempAck(env, msg.chat.id, r.message_id, `📌 این فایل قبلاً ثبت شده: ${String(dup.course).slice(0, 100)}${link ? `\n${link}` : ""}`);
+    return false;
+  }
   // تگ جای تگ قبلی رو می‌گیره: کلمه‌های فایل از نو ساخته می‌شن (اسم فایل + کپشن اصلی پیام + همین تگ)،
   // پس اگه کسی اشتباه تگ کرد، با یه /tag درست، کلمه‌های اشتباه پاک می‌شن
   const keep = fileTokens({ file_name: doc.file_name, caption: r.caption || "" });
@@ -642,6 +681,7 @@ export async function dropChannelIndex(env, channelMsgId) {
   if (!id) return false;
   await env.DB.prepare("DELETE FROM group_file_tokens WHERE file_id = ?").bind(id).run();
   await env.DB.prepare("DELETE FROM group_files WHERE id = ?").bind(id).run();
+  await env.DB.prepare("DELETE FROM group_file_meta WHERE file_id = ?").bind(id).run();
   await dropBackup(env, id);
   return true;
 }
