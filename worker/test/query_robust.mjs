@@ -1,0 +1,60 @@
+// جزوه‌های گروه: ثبت فایل‌های گروه و کانال، پاسخ به «جزوه‌ی … کسی داره؟» با لینک پست، ورود خروجی تلگرام دسکتاپ
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync, writeFileSync, mkdtempSync } from "fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath as __ftp } from "node:url";
+// ساعت ثابت: ۱۲ ظهر تهران (تست ساعت سکوت «11-13» به ساعت اجرای تست وابسته نباشه)
+const _now = Date.UTC(2026, 11, 3, 8, 30, 0); Date.now = () => _now;
+const WORKER = __ftp(new URL("..", import.meta.url));
+const worker = (await import(WORKER + "src/index.js")).default;
+const { webhookSecret } = await import(WORKER + "src/telegram.js");
+const G = await import(WORKER + "src/group_files.js");
+const schema = readFileSync(WORKER + "schema.sql", "utf8");
+const raw = new DatabaseSync(":memory:");
+raw.exec(schema);
+const wrap = (sql) => { const make = (args) => ({ first: async () => raw.prepare(sql).get(...args) ?? null, all: async () => ({ results: raw.prepare(sql).all(...args) }), run: async () => { const r = raw.prepare(sql).run(...args); return { meta: { changes: Number(r.changes) } }; } }); return { ...make([]), bind: (...a) => make(a) }; };
+const sent = []; let mid = 900;
+globalThis.fetch = async (u, o) => {
+  const m = String(u).split("/").pop(); const b = o && o.body ? JSON.parse(o.body) : {};
+  sent.push({ m, ...b });
+  return Response.json({ ok: true, result: { message_id: ++mid } });
+};
+const CH = "-1004434418889";
+const env = { TELEGRAM_BOT_TOKEN: "1:T", OWNER_ID: "5", JOZVE_CHANNEL: CH, JOZVE_PUBLIC_USERNAME: "iautcloud", DB: { prepare: wrap } };
+const secret = await webhookSecret(env);
+const hook = (u) => worker.fetch(new Request("https://x/tg-webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(u) }), env);
+raw.exec("INSERT INTO settings (key,value) VALUES ('group_id','-100555')");
+raw.exec("INSERT INTO settings (key,value) VALUES ('quiet','2-6')");
+let fails = 0; const ok = (n, c) => { console.log((c ? "PASS " : "FAIL ") + n); if (!c) fails++; };
+const GROUP = { id: -100555, type: "supergroup" };
+const text = (uid, t, id) => hook({ message: { message_id: id, date: 1, chat: GROUP, from: { id: uid }, text: t } });
+const doc = (uid, id, file_name, caption, key, mime = "application/pdf") =>
+  hook({ message: { message_id: id, date: 1, chat: GROUP, from: { id: uid }, caption, document: { file_name, mime_type: mime, file_unique_id: key } } });
+const files = () => raw.prepare("SELECT * FROM group_files ORDER BY id").all();
+const replies = () => sent.filter((x) => x.m === "sendMessage");
+
+
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// «نظریه ماشین» همون «نظریه زبان و ماشین‌ها»ست؛ غلط تایپی/اسم کوچیک استاد که توی هیچ فایلی نیست جستجو رو خراب نمی‌کنه
+await doc(7, 11, "جزوه نظریه زبان استاد دشتی.pdf", "", "k1");
+await doc(7, 12, "__نظریه زبان و ماشین ها دشتی_.pdf", "", "k2");
+await doc(7, 13, "مدار منطقی.pdf", "", "k3");
+ok("alias نظریه ماشین", eq(G.tokensOf("نظریه ماشین"), ["نظریه", "زبان"]));
+sent.length = 0;
+await text(8, "سلام \n\n\nکسی جزوه نظریه ماشین فاطمه دشتی رو داره دوشتان؟", 50);
+const r1 = replies().find((x) => x.reply_to_message_id === 50);
+ok("member request with typo + first name answered", !!r1 && r1.reply_markup.inline_keyboard.length >= 1);
+const rows = await G.searchFiles(env, ["نظریه", "زبان", "فاطمه", "دشتی", "دوشتان"]);
+ok("search drops zero-hit non-course words", rows.length >= 1 && rows.every((r) => /نظریه/.test(r.file_name)));
+// کلمه‌ی درس بی‌فایل حذف نمی‌شه (جزوه مدار الکتریکی نباید مدار منطقی بیاره)
+const r2 = await G.searchFiles(env, ["مدار", "الکتریکی"]);
+await doc(7, 14, "سوالات_امتحان_پایانترم_نظریه_زبان_فاطمه_دشتی.PDF", "", "k4");
+const r3 = await G.searchFiles(env, ["نظریه", "زبان", "فاطمه", "دشتی"]);
+ok("first-name match does not hide other prof files", r3.length >= 2);
+ok("missing course word still required", r2.length === 0);
+sent.length = 0;
+await text(8, "کسی جزوه پایگاه داده داره؟", 51);
+ok("no file = silent", !replies().some((x) => x.reply_to_message_id === 51));
+if (fails) { console.log("FAILED", fails); process.exit(1); } else console.log("ALL PASSED");
