@@ -153,6 +153,19 @@ export async function sendJsonDocument(env, chatId, filename, obj, caption = "")
   return data.result;
 }
 
+// آپلود چندبخشی (عکسی که تلگرام خودش از لینک نتونسته بگیره). خطا مثل tg(): refused یعنی کاری انجام نشده
+export async function tgUpload(env, method, form) {
+  const res = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, { method: "POST", body: form });
+  let data;
+  try { data = await res.json(); } catch { throw new Error(`telegram ${method} unreadable response (${res.status})`); }
+  if (!data.ok) {
+    const err = new Error(`telegram ${method} failed (${data.error_code || res.status}): ${String(data.description || "").slice(0, 200)}`);
+    err.refused = res.status < 500;
+    throw err;
+  }
+  return data.result;
+}
+
 // رمز webhook از توکن ربات مشتق می‌شه تا نیازی به Secret جدا نباشه.
 // همین الگو در deploy-worker.yml هم استفاده می‌شه.
 export async function webhookSecret(env) {
