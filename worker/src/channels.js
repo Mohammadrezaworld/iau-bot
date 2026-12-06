@@ -1,5 +1,5 @@
 // ارسال پست‌های جدید کانال‌ها به گروه. پیام‌ها متن ساده‌ان (بدون parse_mode) تا محتوای کانال نتونه قالب‌بندی تلگرام رو بشکنه.
-import { tg, sendMessage, sendHtml, escHtml } from "./telegram.js";
+import { tg, tgUpload, sendMessage, sendHtml, escHtml } from "./telegram.js";
 import { getSetting } from "./public.js";
 import { audit } from "./admin.js";
 import { normalizeDigits } from "./jalali.js";
@@ -243,6 +243,16 @@ export async function sendChunk(env, groupId, blocks, label, guard = null) {
 // خطای قطعی تلگرام پرت می‌شه (refused)؛ خطای مبهم هم همین‌طور؛ caller تصمیم می‌گیره.
 // captionText: متن پست زیر یک عکس (بدون قالب، زیر ۱۰۲۴ کاراکتر)؛ اگه نباشه، برچسب کانال
 export async function sendPhotos(env, groupId, label, photos, captionText = null) {
+  try {
+    return await sendPhotosByUrl(env, groupId, label, photos, captionText);
+  } catch (err) {
+    // تلگرام لینک (cdn telesco.pe و…) رو نتونست بگیره ولی رد قطعی بود و چیزی نرفته: خود ورکر عکس رو می‌گیره و آپلود می‌کنه
+    if (!(err && err.refused && PHOTO_URL_FAIL.test(err.message || ""))) throw err;
+    return sendPhotosUpload(env, groupId, label, photos, captionText);
+  }
+}
+const PHOTO_URL_FAIL = /failed to get HTTP URL content|wrong type of the web page content|WEBPAGE_CURL_FAILED|WEBPAGE_MEDIA_EMPTY/i;
+async function sendPhotosByUrl(env, groupId, label, photos, captionText) {
   if (photos.length === 1) {
     const res = await tg(env, "sendPhoto", { chat_id: groupId, photo: photos[0].image_url, caption: captionText || label });
     return res && res.message_id ? res.message_id : null;
@@ -251,6 +261,27 @@ export async function sendPhotos(env, groupId, label, photos, captionText = null
     chat_id: groupId,
     media: photos.map((p, i) => ({ type: "photo", media: p.image_url, ...(i === 0 ? { caption: label } : {}) })),
   });
+  return Array.isArray(res) && res[0] ? res[0].message_id : null;
+}
+async function fetchImage(url) {
+  const res = await fetch(url, { headers: { "user-agent": "Mozilla/5.0" } });
+  if (!res.ok) { const e = new Error(`image fetch failed (${res.status})`); e.refused = true; throw e; }
+  return new Blob([await res.arrayBuffer()], { type: res.headers.get("content-type") || "image/jpeg" });
+}
+async function sendPhotosUpload(env, groupId, label, photos, captionText) {
+  const blobs = [];
+  for (const p of photos) blobs.push(await fetchImage(p.image_url));
+  const form = new FormData();
+  form.append("chat_id", String(groupId));
+  if (photos.length === 1) {
+    form.append("caption", captionText || label);
+    form.append("photo", blobs[0], "photo.jpg");
+    const res = await tgUpload(env, "sendPhoto", form);
+    return res && res.message_id ? res.message_id : null;
+  }
+  form.append("media", JSON.stringify(photos.map((p, i) => ({ type: "photo", media: `attach://p${i}`, ...(i === 0 ? { caption: label } : {}) }))));
+  blobs.forEach((b, i) => form.append(`p${i}`, b, `p${i}.jpg`));
+  const res = await tgUpload(env, "sendMediaGroup", form);
   return Array.isArray(res) && res[0] ? res[0].message_id : null;
 }
 
