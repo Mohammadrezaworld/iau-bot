@@ -117,7 +117,7 @@ const ALIASES = [
   ["شبیه سازی کامپیوتری", "شبیه سازی"],
   ["آمار و احتمال مهندسی|آمار و احتمال|احتمال و آمار|آمار احتمال|statistics|probability|amar", "آمار"],
   ["ریاضیات گسسته|ریاضی گسسته|ساختمان های گسسته|ساختمانهای گسسته|ساختمان گسسته|discrete|discrete math", "گسسته"],
-  ["نظریه زبان ها و ماشین|نظریه زبانها و ماشین|نظریه زبان و ماشین|نظریه زبان ها|نظریه زبانها|اتوماتا|automata|toc", "نظریه زبان"],
+  ["نظریه زبان ها و ماشین|نظریه زبانها و ماشین|نظریه زبان و ماشین|نظریه ماشین ها|نظریه ماشینها|نظریه ماشین|نظریه زبان ها|نظریه زبانها|اتوماتا|automata|toc", "نظریه زبان"],
   ["differential equations", "معادلات دیفرانسیل"],
   ["ریاضیات", "ریاضی"],
   ["computer architecture|memari", "معماری کامپیوتر"],
@@ -441,6 +441,12 @@ function courseWords() {
   }
   return courseVocab;
 }
+// همه‌ی کلمه‌های اسم درس‌ها (کلی‌ها هم): کلمه‌ای که اینجا نیست اسم استاد یا گپه
+let courseAll = null;
+function courseAnyWords() {
+  if (!courseAll) { courseAll = new Set(); for (const n of COURSE_NAMES) for (const t of tokensOf(n)) courseAll.add(t); }
+  return courseAll;
+}
 export function labelHasCourse(label) {
   const v = courseWords();
   return tokensOf(label).some((t) => v.has(t));
@@ -549,16 +555,29 @@ function kindScore(kinds, kind, terms) {
 export async function searchFiles(env, terms, kind = "jozve") {
   if (!terms.length) return [];
   const score = new Map();
+  const missing = new Set();
+  const hit = new Map();
   for (const t of terms) {
     // عدد دقیق («ریاضی ۱» نباید به «11-24» تاریخ اسم فایل بخوره)؛ کلمه با پیشوند
     const exact = /^\d+$/.test(t);
     const { results } = await env.DB.prepare(
       "SELECT DISTINCT file_id FROM group_file_tokens WHERE token >= ? AND token < ? LIMIT ?"
     ).bind(t, exact ? `${t}\u0000` : `${t}\uffff`, PER_TERM).all();
+    if (!results.length) missing.add(t);
+    hit.set(t, new Set(results.map((r) => r.file_id)));
     for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
   }
+  // کلمه‌ای که توی هیچ فایلی نیست و اسم درس هم نیست (غلط تایپی «دوشتان»، اسم کوچیک استاد) حساب نمی‌شه
+  const dropped = [...missing].filter((t) => !courseAnyWords().has(t));
+  if (dropped.length && dropped.length < terms.length) terms = terms.filter((t) => !dropped.includes(t));
   let ids = [...score.entries()].filter(([, n]) => n >= terms.length).map(([id]) => id);
   if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([, n]) => n >= terms.length - 1).map(([id]) => id);
+  // کم بود و کلمه‌ی جاافتاده اسم درس نیست (اسم کوچیک استاد «فاطمه»): «همه جز اون» هم بیاد، پایین‌تر
+  else if (ids.length < MAX_RESULTS && terms.length >= 3) {
+    const soft = new Set(terms.filter((t) => !courseAnyWords().has(t)));
+    const extra = [...score.entries()].filter(([id, n]) => n === terms.length - 1 && [...soft].some((t) => !(hit.get(t) || new Set()).has(id))).map(([id]) => id);
+    ids = ids.concat(extra);
+  }
   ids = ids.sort((a, b) => score.get(b) - score.get(a) || b - a).slice(0, 40);
   if (!ids.length) return [];
   const { results } = await env.DB.prepare(
