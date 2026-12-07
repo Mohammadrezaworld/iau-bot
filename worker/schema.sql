@@ -197,6 +197,7 @@ CREATE TABLE IF NOT EXISTS metro_messages (
   delete_at_utc INTEGER NOT NULL,
   PRIMARY KEY (chat_id, message_id)
 );
+CREATE INDEX IF NOT EXISTS metro_messages_delete_at ON metro_messages (delete_at_utc);
 
 -- برگشت تغییرات (/undo): فقط ۵ تغییر آخر نگه داشته می‌شه
 CREATE TABLE IF NOT EXISTS undo_stack (
