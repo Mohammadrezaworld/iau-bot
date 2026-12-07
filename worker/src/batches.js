@@ -6,7 +6,7 @@
 import { tg } from "./telegram.js";
 import { getSetting } from "./public.js";
 import { recordEvent } from "./monitor.js";
-import { readModeSnapshot, inTehranQuietHours, keywordsList, cleanPostText, isJunkBalePost, buildSections, chunkMessages, sendChunk, sendPhotos } from "./channels.js";
+import { readModeSnapshot, inTehranQuietHours, keywordsList, cleanPostText, isJunkBalePost, buildSections, chunkMessages, sendChunk, sendPhotos, PHOTO_UPLOADS_PER_RUN } from "./channels.js";
 import { claimExternal, finishExternal, AmbiguousError, LeaseLostError } from "./effects.js";
 import { setOutcome } from "./outcomes.js";
 import { claimUpdate, markOutcome, markDoneWithRetry, notifyNeedsReview } from "./updates.js";
@@ -143,14 +143,18 @@ async function sendPreview(env, bid, sections, count) {
   const chunks = chunkMessages(sections.flatMap((s) => s.blocks));
   await tg(env, "sendMessage", { chat_id: owner, text: `دسته‌ی ${bid}: ${count} پست جدید برای گروه. پیش‌نمایش:`, disable_web_page_preview: true });
   // عکس‌های هر بخش، همان‌طور که در گروه می‌آید؛ خطای عکس جلوی پیش‌نمایش متنی و دکمه‌ها را نمی‌گیرد
+  const uploadBudget = { uploads: PHOTO_UPLOADS_PER_RUN };
   for (const sec of sections) {
     if (!sec.photos || !sec.photos.length) continue;
     try {
-      await sendPhotos(env, owner, sec.label, sec.photos);
+      await sendPhotos(env, owner, sec.label, sec.photos, null, uploadBudget);
     } catch (err) {
       const reason = err && err.message ? err.message.slice(0, 120) : "unknown";
       console.error("preview_photo_error", bid, reason);
-      await tg(env, "sendMessage", { chat_id: owner, text: `عکس «${sec.label}» نرسید: ${reason}`, disable_web_page_preview: true }).catch(() => {});
+      const text = err && err.deferred
+        ? `عکس «${sec.label}» توی پیش‌نمایش نیومد (سقف آپلود این اجرا)؛ موقع ارسال به گروه فرستاده می‌شه.`
+        : `عکس «${sec.label}» نرسید: ${reason}`;
+      await tg(env, "sendMessage", { chat_id: owner, text, disable_web_page_preview: true }).catch(() => {});
     }
   }
   const markup = { inline_keyboard: [[{ text: "ارسال به گروه", callback_data: `sb:s:${bid}` }, { text: "رد", callback_data: `sb:r:${bid}` }]] };
@@ -341,6 +345,7 @@ export async function approveBatch(env, ctx, bid) {
   // عکس‌ها: هر بخش یک اثر مستقل. موفقیت متن، عکس ناتمام را از صف خارج نمی‌کنه.
   if (!stoppedBy && !busy) {
     const capIds = captionPostIds(await batchPosts(env, bid, false));
+    const uploadBudget = { uploads: PHOTO_UPLOADS_PER_RUN };
     for (const sec of photoSections(await batchPosts(env, bid, false))) {
       stoppedBy = await stopReason(env, ctx);
       if (stoppedBy) break;
@@ -355,7 +360,7 @@ export async function approveBatch(env, ctx, bid) {
       if (stoppedBy) { await finishExternal(env, ctx, pkey, { ok: false, error: `not_sent_${stoppedBy}` }); break; }
       let msgId;
       try {
-        msgId = await sendPhotos(env, groupId, sec.label, sec.photos, cap ? (cap.text || "").trim() || null : null);
+        msgId = await sendPhotos(env, groupId, sec.label, sec.photos, cap ? (cap.text || "").trim() || null : null, uploadBudget);
       } catch (err) {
         if (err && err.refused) {
           // تلگرام صریحاً رد کرده: عکس نرفته؛ با «ادامه» دوباره امتحان می‌شه
