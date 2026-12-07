@@ -203,14 +203,19 @@ export async function handleMetroCallback(env, cq) {
 }
 
 // حذف پیام‌های موقت منقضی‌شده (هر دقیقه از cron)
+// سقف هر دقیقه: کران دقیقه‌ای با بقیه‌ی کارها ۵۰ درخواست بیرونی و ۵۰ کوئری D1 (پلن رایگان) رو شریکه؛
+// بقیه دقیقه‌ی بعد. حذف از جدول با یک کوئری (۱۵×۲ پارامتر، زیر سقف ۱۰۰).
+export const METRO_CLEANUP_MAX = 15;
 export async function cleanupMetroMessages(env) {
   const { results } = await env.DB.prepare(
-    "SELECT chat_id, message_id FROM metro_messages WHERE delete_at_utc <= ? LIMIT 100"
-  ).bind(nowS()).all();
-  for (const r of results) {
-    await tryDeleteMessage(env, r.chat_id, r.message_id);
-    await forgetMsg(env, r.chat_id, r.message_id);
-  }
+    "SELECT chat_id, message_id FROM metro_messages WHERE delete_at_utc <= ? ORDER BY delete_at_utc LIMIT ?"
+  ).bind(nowS(), METRO_CLEANUP_MAX).all();
+  if (!results.length) return 0;
+  for (const r of results) await tryDeleteMessage(env, r.chat_id, r.message_id);
+  await env.DB.prepare(
+    `DELETE FROM metro_messages WHERE ${results.map(() => "(chat_id = ? AND message_id = ?)").join(" OR ")}`
+  ).bind(...results.flatMap((r) => [r.chat_id, r.message_id])).run();
+  return results.length;
 }
 
 // آپلود جدول در DM: فایل xlsx → پیش‌نمایش → تأیید
