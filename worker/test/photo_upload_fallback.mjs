@@ -27,6 +27,19 @@ ok("album falls back with attach://", id === 77 && g && JSON.parse(g.body.get("m
 calls = []; urlFails = false;
 id = await sendPhotos(env, 5, "بولتن", one);
 ok("url ok = no download", id === 55 && !calls.some((c) => c.img));
+// upload budget shared by the sections of one run (Workers Free: 50 subrequests per invocation)
+urlFails = true; calls = [];
+const budget = { uploads: 1 };
+const alb = [one[0], { image_url: "https://cdn4.telesco.pe/file/b.jpg" }];
+id = await sendPhotos(env, 5, "بخش ۱", alb, null, budget);
+ok("budget: first section uploads", id === 77 && budget.uploads === 0 && calls.filter((c) => c.img).length === 2);
+calls = [];
+let deferred = null; try { await sendPhotos(env, 5, "بخش ۲", alb, null, budget); } catch (e) { deferred = e; }
+ok("budget: second section deferred as refused, nothing downloaded or uploaded", deferred && deferred.refused && deferred.deferred && !calls.some((c) => c.img || c.multipart));
+calls = []; urlFails = false;
+id = await sendPhotos(env, 5, "بخش ۳", one, null, budget);
+ok("budget: URL send still works after budget is used", id === 55 && !calls.some((c) => c.img));
+urlFails = true;
 // other refusal (chat not found) is not retried
 urlFails = true; calls = [];
 globalThis.fetch = async () => Response.json({ ok: false, error_code: 400, description: "Bad Request: chat not found" }, { status: 400 });

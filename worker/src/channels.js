@@ -242,15 +242,26 @@ export async function sendChunk(env, groupId, blocks, label, guard = null) {
 // عکس‌های یک کانال: یک عکس با sendPhoto، دو تا ده عکس با sendMediaGroup (آلبوم یک‌عکسی معتبر نیست).
 // خطای قطعی تلگرام پرت می‌شه (refused)؛ خطای مبهم هم همین‌طور؛ caller تصمیم می‌گیره.
 // captionText: متن پست زیر یک عکس (بدون قالب، زیر ۱۰۲۴ کاراکتر)؛ اگه نباشه، برچسب کانال
-export async function sendPhotos(env, groupId, label, photos, captionText = null) {
+// uploadBudget: { uploads: n } مشترک بین بخش‌های یک اجرا. آپلود هر بخش تا ~۲۲ درخواست بیرونیه (دانلود ۱۰ عکس، با redirect
+// دوبرابر) و سقف پلن رایگان ۵۰ در هر اجراست؛ بودجه تموم بشه، رد قطعی (refused, deferred) و چیزی نرفته: «ادامه» بعداً می‌فرسته.
+export async function sendPhotos(env, groupId, label, photos, captionText = null, uploadBudget = null) {
   try {
     return await sendPhotosByUrl(env, groupId, label, photos, captionText);
   } catch (err) {
     // تلگرام لینک (cdn telesco.pe و…) رو نتونست بگیره ولی رد قطعی بود و چیزی نرفته: خود ورکر عکس رو می‌گیره و آپلود می‌کنه
     if (!(err && err.refused && PHOTO_URL_FAIL.test(err.message || ""))) throw err;
+    if (uploadBudget) {
+      if (!(uploadBudget.uploads > 0)) {
+        const e = new Error("photo upload deferred: upload budget for this run is used; retry with «ادامه»");
+        e.refused = true; e.deferred = true;
+        throw e;
+      }
+      uploadBudget.uploads -= 1;
+    }
     return sendPhotosUpload(env, groupId, label, photos, captionText);
   }
 }
+export const PHOTO_UPLOADS_PER_RUN = 1;
 const PHOTO_URL_FAIL = /failed to get HTTP URL content|wrong type of the web page content|WEBPAGE_CURL_FAILED|WEBPAGE_MEDIA_EMPTY/i;
 async function sendPhotosByUrl(env, groupId, label, photos, captionText) {
   if (photos.length === 1) {
