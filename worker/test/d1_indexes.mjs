@@ -26,6 +26,10 @@ const gid = plan("SELECT id FROM group_files WHERE chat_id = ? AND message_id = 
 ok("group file lookup uses its unique index", gid.includes("INDEX") && !gid.includes("SCAN"));
 const mfg = plan("DELETE FROM metro_messages WHERE chat_id = ? AND message_id = ?", 1, 2);
 ok("welcome unschedule uses metro_messages primary key", mfg.includes("INDEX") && !mfg.includes("SCAN"));
+const mcl = plan("SELECT chat_id, message_id FROM metro_messages WHERE delete_at_utc <= ? ORDER BY delete_at_utc LIMIT ?", 1, 15);
+ok("minute cleanup uses metro_messages_delete_at", mcl.includes("metro_messages_delete_at") && !mcl.includes("SCAN"));
+const mdl = plan("DELETE FROM metro_messages WHERE (chat_id = ? AND message_id = ?) OR (chat_id = ? AND message_id = ?)", 1, 2, 3, 4);
+ok("cleanup bulk delete uses metro_messages primary key", mdl.includes("INDEX") && !mdl.includes("SCAN"));
 const gin = plan("SELECT id, source, chat_id, message_id, file_name, caption, file_key FROM group_files WHERE id IN (?,?,?)", 1, 2, 3);
 ok("search results fetch uses group_files primary key", gin.includes("PRIMARY KEY") && !gin.includes("SCAN"));
 const gkey = plan("SELECT id FROM group_files WHERE file_key = ? AND id < ? ORDER BY id DESC LIMIT 5", "k", 9);
