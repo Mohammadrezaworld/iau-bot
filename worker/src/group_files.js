@@ -25,6 +25,7 @@ const STOP_WORDS = new Set([
   "استاد", "درس", "دکتر", "مهندس", "لطفا", "ممنون", "مرسی", "سلام", "دوستان", "بچه", "عزیزان", "همگی", "سپاس",
   "کی", "اگه", "اگر", "یه", "یک", "رو", "را", "از", "با", "برای", "واسه", "این", "اون", "ان", "هم", "و", "یا", "که",
   "به", "در", "تو", "توی", "کجا", "پیدا", "کنم", "کنید", "کنه", "کنین", "من", "ما", "شما", "مال", "اینجا", "گروه",
+  "نه", "اره", "آره", "نظرتون", "نظرت", "نظر", "نظری", "یعنی", "چی", "چرا", "چیکار", "الان", "فکر", "فکرکنم", "احتمالا",
   "جلسه", "ترم", "خب", "امتحان", "امتحانات", "پایانترم", "میانترم", "پایان", "میان", "میانترمی", "ببخشید", "راستی", "میتونه", "میتونید", "بده", "بدید", "بدین", "می", "ها", "های",
 ]);
 
@@ -170,7 +171,9 @@ export function parseJozveRequest(text) {
   if (!asks) return null;
   // «کتاب/تمرین/امتحان» توی گپ زیاد میاد («کی امتحان داریم؟»): اینا فقط با کلمه‌ی درخواست («داره»، «میخوام») پرسش حساب می‌شن
   const classic = words.some(isJozveWord) || (words.includes("نمونه") && words.some((w) => w.startsWith("سوال")));
-  if (!classic && !askWord) return null;
+  // «میشه» دوپهلوئه («امتحانا مجازی میشه؟»): برای کتاب/تمرین/امتحان کلمه‌ی درخواست واقعی لازمه
+  const strongAsk = words.some((w) => REQUEST_WORDS.has(w) && w !== "میشه");
+  if (!classic && !strongAsk) return null;
   // کلمه‌های نوع («کتاب»، «تمرین»، «پایان ترم») جستجو نمی‌شن؛ فقط رتبه رو عوض می‌کنن (requestKind)
   return tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w)).slice(0, MAX_TERMS);
 }
@@ -569,7 +572,11 @@ export async function searchFiles(env, terms, kind = "jozve") {
   }
   // کلمه‌ای که توی هیچ فایلی نیست و اسم درس هم نیست (غلط تایپی «دوشتان»، اسم کوچیک استاد) حساب نمی‌شه
   const dropped = [...missing].filter((t) => !courseAnyWords().has(t));
-  if (dropped.length && dropped.length < terms.length) terms = terms.filter((t) => !dropped.includes(t));
+  if (dropped.length && dropped.length < terms.length) {
+    terms = terms.filter((t) => !dropped.includes(t));
+    // کلمه‌ای کنار گذاشته شد و چیزی که می‌مونه اسم هیچ درسی نیست («نظرتون … مجازی»): گپه، جواب نمی‌ده
+    if (!terms.some((t) => courseAnyWords().has(t))) return [];
+  }
   let ids = [...score.entries()].filter(([, n]) => n >= terms.length).map(([id]) => id);
   if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([, n]) => n >= terms.length - 1).map(([id]) => id);
   // کم بود و کلمه‌ی جاافتاده اسم درس نیست (اسم کوچیک استاد «فاطمه»): «همه جز اون» هم بیاد، پایین‌تر
