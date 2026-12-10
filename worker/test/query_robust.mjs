@@ -97,4 +97,21 @@ ok("ریاضی یک = ریاضی 1 in file names too", G.tokensOf("جزوه ری
 sent.length = 0;
 await text(8, chat + "؟", 52);
 ok("group: chat question gets no reply", !replies().some((x) => x.reply_to_message_id === 52));
+// اسم استاد (۱۰ آذر ۱۴۰۵): استاد خواسته‌شده نیست = بی‌صدا؛ «محمد نژاد» = «محمدنژاد»؛ اسم کوچیک نتیجه رو خالی نمی‌کنه
+ok("split surname joins", eq(G.tokensOf("اندیشه ۱ محمد نژاد"), G.tokensOf("اندیشه ۱ محمدنژاد")) && eq(G.tokensOf("حسن‌زاده"), G.tokensOf("حسن زاده")));
+await doc(7, 21, "جزوه ریاضی 2 دستمالچی.pdf", "", "p1");
+await doc(7, 22, "دیفرانسیل رفعتی.pdf", "", "p2");
+await doc(7, 23, "اندیشه 1 محمد نژاد.pdf", "", "p3");
+await doc(7, 24, "ریاضی 2 کیمیا طاهری.pdf", "", "p4");
+sent.length = 0;
+await text(8, "جزوه ریاضی ۲ استاد رفعتی رو کسی داره؟", 60);
+ok("asked prof with no file of that course = silent", !replies().some((x) => x.reply_to_message_id === 60));
+await text(9, "کسی جزوه ریاضی ۲ جلال حسن زاده رو داره؟", 61);
+ok("unknown prof name = silent, not another prof", !replies().some((x) => x.reply_to_message_id === 61));
+await text(10, "کسی جزوه اندیشه ۱ رضا محمدنژاد رو داره؟", 62);
+const r62 = replies().find((x) => x.reply_to_message_id === 62);
+ok("first name + joined surname finds split-name file", !!r62 && r62.reply_markup.inline_keyboard.length === 1 && /اندیشه/.test(r62.reply_markup.inline_keyboard[0][0].text));
+await text(11, "کسی جزوه ریاضی ۲ رو داره؟", 63);
+ok("course only still answers", replies().some((x) => x.reply_to_message_id === 63));
+ok("profTerms after استاد", eq([...G.profTerms("جزوه ریاضی ۲ استاد جلال حسن زاده")], ["جلال", "حسنزاده"]));
 if (fails) { console.log("FAILED", fails); process.exit(1); } else console.log("ALL PASSED");
