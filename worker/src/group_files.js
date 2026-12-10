@@ -59,7 +59,8 @@ function stem(w) {
 const isJozveWord = (w) => w.startsWith("جزو");
 // کلمه‌هایی که فقط نوع فایل خواسته‌شده رو می‌گن، نه اسم درس
 const KIND_WORDS = new Set(["کتاب", "کتابش", "کتابای", "تمرین", "تمرینات", "تمرینا", "تمرینای", "تمرینش", "حل", "المسائل", "حلالمسائل",
-  "پایان", "پایانترم", "میان", "میانترم", "ترم", "امتحان", "امتحانات", "امتحانش", "منبع", "منابع"]);
+  "پایان", "پایانترم", "میان", "میانترم", "ترم", "امتحان", "امتحانات", "امتحانش", "منبع", "منابع",
+  "کار", "کاری", "کارها", "کارهای", "کارای", "کارهاش"]);
 // کلمه‌های گپ («کی امتحان داریم؟») که با اضافه‌شدن «امتحان/کتاب» به ماشه، نباید کلمه‌ی جستجو بشن
 const CHAT_WORDS = new Set(["داریم", "داشتیم", "دارین", "کیه", "چیه", "کجا", "کجاس", "چطور", "چطوری", "چند", "چندمه", "چنده", "کدوم", "کی", "شروع", "میشه", "بود", "بودن", "هستن", "خوبه", "سخته", "اسونه"]);
 export function wantsFileWords(words) {
@@ -67,7 +68,11 @@ export function wantsFileWords(words) {
   return words.some((w) => isJozveWord(w) || w.startsWith("کتاب") || w.startsWith("تمرین") || w.startsWith("امتحان") || w === "پایانترم" || w === "میانترم" || w === "حلالمسائل")
     || (has("نمونه") && words.some((w) => w.startsWith("سوال")))
     || ((has("پایان") || has("میان")) && has("ترم"))
-    || (has("حل") && has("المسائل"));
+    || (has("حل") && has("المسائل"))
+    // «سوالات X رو کسی داره؟» بی «نمونه»؛ «سوال» تنها نه («یه سوال داشتم»)
+    || words.some((w) => /^(سوالات|سوالای)$/.test(w))
+    // «گزارش کار آز فیزیک ۲»
+    || words.some((w, i) => /^گزارش/.test(w) && /^کار/.test(words[i + 1] || ""));
 }
 
 // جدول مخفف و هم‌معنی درس‌ها: هم روی پرسش و هم روی اسم/کپشن فایل اجرا می‌شه،
@@ -222,7 +227,7 @@ function isFileChat(words, classic, q = true) {
   if (words.some((w) => /^(نخواد|نمیخواد|نمیخوادش|نخوادش|نمیخوان)$/.test(w))) return true;
   // بدون «؟»: «X جزوه داره»، «میتونه جزوه بگیری» خبره، نه پرسش؛ فقط «کسی/دارین/بفرستید/لازم دارم» درخواسته
   // «X رو داره»، «کی داره» هم درخواسته
-  const asker = words.some((w, i) => w === "کسی" || w === "کسیکه" || (STRONG_ASK.has(w) && w !== "داره" && w !== "نداره" && w !== "دارد")
+  const asker = words.some((w, i) => w === "کسی" || w === "کسیکه" || (STRONG_ASK.has(w) && !/^(داره|نداره|دارد|دارن|ندارن)$/.test(w))
     || (w === "داره" && /^(رو|را|کی|کیا)$/.test(words[i - 1] || "")));
   if (!q && !need && !asker) return true;
   // پیشنهاد فایل («من جزوه دارم، خواستی پیام بده»)
@@ -279,8 +284,10 @@ export function parseJozveRequest(text) {
   if (!classic && !strongAsk) return null;
   if (isFileChat(words, classic, /[؟?]/.test(raw))) return null;
   // کلمه‌های نوع («کتاب»، «تمرین»، «پایان ترم») جستجو نمی‌شن؛ فقط رتبه رو عوض می‌کنن (requestKind)
-  return tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w)).slice(0, MAX_TERMS);
+  return labTerms(tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w))).slice(0, MAX_TERMS);
 }
+// «گزارش کار» یعنی فایل آز: جای «گزارش» خود «ازمایشگاه» جستجو می‌شه (وگرنه «گزارش» تنها، آز درس دیگه رو میاره)
+const labTerms = (ts) => (ts.includes("گزارش") ? [...new Set(ts.map((t) => (t === "گزارش" ? "ازمایشگاه" : t)))] : ts);
 
 // فایل قابل ثبت پیام گروه (PDF، Word، PowerPoint، Excel، ZIP/RAR)
 export function groupDocOf(msg) {
@@ -690,6 +697,8 @@ export async function searchFiles(env, terms, kind = "jozve", profs = new Set())
     if (!terms.some((t) => courseAnyWords().has(t))) return [];
     firstName = firstNames(terms);
   }
+  // فقط «آز/گزارش کار» بی اسم درس («گزارش کارهاشو بفرستین»، «آز مدارالکتریکی» که درسش شناخته نشد): بی‌صدا، نه آز فیزیک
+  if (terms.includes("ازمایشگاه") && !terms.some((t) => t !== "ازمایشگاه" && courseAnyWords().has(t))) return [];
   // فایلی که فامیلی استاد خواسته‌شده رو نداره هیچ‌وقت نمیاد (نه با «همه جز یکی»)
   // اجباری: فامیلی استادی که با «استاد/دکتر…» خواسته شده، و شماره‌ی درس («ریاضی ۱» نباید ریاضی ۲ بیاره)
   const surnames = terms.filter((t) => (profs.has(t) && !firstName.has(t)) || /^\d+$/.test(t));
@@ -784,7 +793,7 @@ export function dmSearchTerms(text) {
   if (!raw || raw.startsWith("/")) return [];
   const words = normFa(raw).split(" ").filter(Boolean);
   if (!words.length || words.length > MAX_WORDS) return [];
-  return tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w)).slice(0, MAX_TERMS);
+  return labTerms(tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w))).slice(0, MAX_TERMS);
 }
 export const looksLikeFileAsk = (text) => wantsFileWords(normFa(String(text || "")).split(" ").filter(Boolean));
 export async function dmSearchRows(env, text) {
