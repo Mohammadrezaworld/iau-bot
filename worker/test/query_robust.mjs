@@ -57,4 +57,17 @@ ok("missing course word still required", r2.length === 0);
 sent.length = 0;
 await text(8, "کسی جزوه پایگاه داده داره؟", 51);
 ok("no file = silent", !replies().some((x) => x.reply_to_message_id === 51));
+// گپ «به نظرتون امتحانات هم مجازی میشه یا نه» (۱۰ آذر ۱۴۰۵): نه گروه جواب می‌ده نه پیوی؛ «نه» به «نهفته/نهم» نمی‌خوره
+await doc(7, 15, "سیستم نهفته.pdf", "کلاس مجازی", "k5");
+await doc(7, 16, "هفته پنجم جلسه نهم.pdf", "", "k6");
+const chat = "به نظرتون امتحانات هم مجازی میشه یا نه";
+ok("نه/نظرتون are not search words", !G.dmSearchTerms(chat).includes("نه") && !G.dmSearchTerms(chat).includes("نظرتون"));
+ok("kind word + «میشه» alone is not a group request", G.parseJozveRequest(chat + "؟") === null && G.parseJozveRequest(chat) === null);
+ok("DM chat line gets no file buttons", (await G.dmSearchRows(env, chat)) === null);
+ok("DM: unknown word + non-course word = no result", (await G.searchFiles(env, ["نظرتون", "مجازی"])).length === 0);
+ok("«میشه جزوه X بفرستید» still a request", eq(G.parseJozveRequest("میشه جزوه نظریه زبان رو بفرستید؟"), ["نظریه", "زبان"]));
+ok("«امتحان X کسی داره» still a request", !!G.parseJozveRequest("نمونه سوال امتحان نظریه زبان کسی داره؟"));
+sent.length = 0;
+await text(8, chat + "؟", 52);
+ok("group: chat question gets no reply", !replies().some((x) => x.reply_to_message_id === 52));
 if (fails) { console.log("FAILED", fails); process.exit(1); } else console.log("ALL PASSED");
