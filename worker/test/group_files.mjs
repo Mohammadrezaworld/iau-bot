@@ -247,7 +247,7 @@ ok("file sent as a reply to a request takes the request's words", tokensFor(5008
 await docAs(405, 5009, "1_2910291111.pdf", "", "kp5");
 sent.length = 0;
 await hook({ message: { message_id: 5010, date: 1100, chat: GROUP, from: { id: 405 }, text: "/tag ریاضی ۱ حسن زاده", reply_to_message: { message_id: 5009, date: 1000, from: { id: 405 }, document: { file_name: "1_2910291111.pdf", mime_type: "application/pdf", file_unique_id: "kp5" } } } });
-ok("/tag by the file's sender adds words and label", tokensFor(5009).includes("حسن") && capOf(5009) === "ریاضی ۱ حسن زاده" && replies().some((r) => r.reply_to_message_id === 5009));
+ok("/tag by the file's sender adds words and label", tokensFor(5009).includes("حسنزاده") && capOf(5009) === "ریاضی ۱ حسن زاده" && replies().some((r) => r.reply_to_message_id === 5009));
 ok("/tag message is deleted", sent.some((x) => x.m === "deleteMessage" && x.message_id === 5010));
 {
   const ackMsg = [...sent].reverse().find((x) => x.m === "sendMessage" && x.reply_to_message_id === 5009 && String(x.text).startsWith("🏷"));
@@ -277,9 +277,9 @@ await hook({ message: { message_id: 5013, date: 1300, chat: GROUP, from: { id: 5
   const f4801 = { message_id: 4801, date: 900, from: { id: 407 }, caption: "مدار", document: { file_name: "madar Electeriki.pdf", mime_type: "application/pdf", file_unique_id: "kp7" } };
   sent.length = 0;
   await hook({ message: { message_id: 5020, date: 1500, chat: GROUP, from: { id: 5 }, text: "/tag فیزیک ۱ کریمی", reply_to_message: f5009 } });
-  ok("re-tag replaces the old tag words and label", tokensFor(5009).includes("کریمی") && !tokensFor(5009).includes("حسن") && !tokensFor(5009).includes("ریاضی") && capOf(5009) === "فیزیک ۱ کریمی");
+  ok("re-tag replaces the old tag words and label", tokensFor(5009).includes("کریمی") && !tokensFor(5009).includes("حسنزاده") && !tokensFor(5009).includes("ریاضی") && capOf(5009) === "فیزیک ۱ کریمی");
   await hook({ message: { message_id: 5021, date: 1500, chat: GROUP, from: { id: 5 }, text: "/tag تمرین مدار مسعودی نیا", reply_to_message: f4801 } });
-  ok("re-tag keeps the file-name and original-caption words, drops the old tag's", tokensFor(4801).includes("madar") && tokensFor(4801).includes("مدار") && tokensFor(4801).includes("مسعودی") && !tokensFor(4801).includes("الکتریکی"));
+  ok("re-tag keeps the file-name and original-caption words, drops the old tag's", tokensFor(4801).includes("madar") && tokensFor(4801).includes("مدار") && tokensFor(4801).includes("مسعودینیا") && !tokensFor(4801).includes("الکتریکی"));
   sent.length = 0;
   await hook({ message: { message_id: 5022, date: 1500, chat: GROUP, from: { id: 499 }, text: "/untag", reply_to_message: f5009 } });
   ok("/untag by someone else (not admin) is ignored", capOf(5009) === "فیزیک ۱ کریمی" && replies().length === 0);

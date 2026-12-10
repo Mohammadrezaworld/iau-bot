@@ -148,7 +148,30 @@ export function canonFa(text) {
   // «فیزیک2» → «فیزیک 2»
   t = t.replace(/(?<= )([\u0600-\u06FF]{2,})(\d)(?= )/g, "$1 $2");
   for (const [re, to] of ALIASES) t = t.replace(re, (_, d) => (d ? `${to} ${d}` : to));
+  // فامیلی دوتکه: «محمد نژاد» = «محمدنژاد»، «حسن زاده» = «حسن‌زاده» (هم پرسش، هم فایل)
+  t = t.replace(SURNAME_SPLIT, "$1$2");
   return t.trim();
+}
+const SURNAME_SPLIT = /(?<= )([\u0600-\u06FF]{2,}) (نژاد|زاده|پور|نیا|فر|راد|منش|وند|خواه|کیا|نسب)(?= )/g;
+// اسم استاد بعد از «استاد/دکتر/…» در متن پرسش (توکن‌های کانونی). خواسته شده ولی فایلش نیست = بی‌صدا
+// اسم کوچیک رایج: «جلال حسن زاده»، «سحر خوش فطرت» بی‌فایل = استاد خواسته‌شده (بی‌صدا)، ولی «گروهی تقلبی» گپه
+const FIRST_NAMES = new Set("آرش آرین آزاده آمنه ابراهیم ابوالفضل احد احمد اردشیر ارش ارین ازاده اسماعیل اصغر اللهوردی الناز اله الهام الهه امنه امید امیر امیرحسین امیرعلی اکبر ایرج ایوب بابک بهاره بهروز بهزاد بهنام بیژن ترانه تقی توحید جعفر جلال جلیل جمال جواد حامد حدیث حسام حسن حسین حمید حمیدرضا حمیده خدیجه خلیل داود داوود راضیه رامین رحمان رحیم رسول رضا رضوان رقیه رویا ریحانه زری زهرا زینب سارا ساسان سامان ستاره سجاد سحر سعید سمانه سمیرا سمیه سهیل سوده سولماز سونیا سپیده سکینه سیاوش سیما سینا شاهین شاپور شایان شبنم شقایق شهاب شهرام شهلا شهناز شیرین شیما شیوا صادق صدیقه صغری طاهره طیبه عادل عارف عاطفه عالیه عباس عبدالله عذرا عرفان علی عیسی غلامحسین غلامرضا غلامعلی فائزه فاطمه فاطیما فرامرز فرزاد فرزانه فرشاد فرشته فرناز فرهاد فریبا فریده فریدون قاسم لاله لیلا لیلی مازیار مجتبی مجید محبوبه محسن محمد محمدامین محمدحسین محمدرضا محمدعلی محمدمهدی محمود مختار مرتضی مرضیه مریم مسعود مصطفی معصومه ملیحه منصور منوچهر منیره منیژه مهتاب مهدی مهران مهرداد مهری مهسا مهناز موسی میترا میلاد مینا نادر نازنین ناصر نجمه نرگس نسرین نسیم نصرالله نعمت نفیسه نگار نیلوفر نیما هادی هاشم هاله هانیه هدی هومن وجیهه وحید ولی پروانه پرویز پریا پریسا پوریا پویا پیمان ژیلا کاظم کامران کبری کریم کورش کوروش کیمیا کیوان گلاره گلناز یاسر یاسمن یزدان یعقوب یوسف یونس یگانه".split(" ").map((w) => normFa(w)));
+const PROF_NOT_NAME = new Set(["دیگه", "دیگ", "دیگری", "دیگهای", "خودمون", "خودم", "مهم", "میشناسه", "میشناسید", "میشناسین", "خوب", "خوبی", "بهتر"]);
+const PROF_MARK = new Set(["استاد", "استادِ", "دکتر", "مهندس", "خانم", "خانوم", "اقای", "اقا", "جناب", "سرکار"]);
+export function profTerms(text) {
+  const words = canonFa(text).split(" ").filter(Boolean);
+  const out = new Set();
+  for (let i = 0; i < words.length; i++) {
+    if (!PROF_MARK.has(words[i])) continue;
+    for (let j = i + 1; j < Math.min(words.length, i + 4); j++) {
+      const w = stem(words[j]);
+      if (PROF_MARK.has(w) || /^\d+$/.test(w) || isJozveWord(w) || REQUEST_WORDS.has(w)) break;
+      if (STOP_WORDS.has(w) || w.length < 2) continue;
+      if (courseAnyWords().has(w) || PROF_NOT_NAME.has(w)) break;
+      out.add(w);
+    }
+  }
+  return out;
 }
 
 // توکن‌های قابل جستجو: بدون کلمه‌های بی‌اثر، «جزوه»، و کلمه‌های تک‌حرفی
@@ -622,8 +645,12 @@ function kindScore(kinds, kind, terms) {
 
 // جستجو: هر کلمه با پیشوند روی کلید اصلی. اول فقط فایل‌هایی که همه‌ی کلمه‌ها رو دارن؛
 // اگه هیچی نبود و ۳+ کلمه بود، همه جز یکی. بعد رتبه: نوع فایل، کلمه توی اسم، جدیدتر.
-export async function searchFiles(env, terms, kind = "jozve") {
+export async function searchFiles(env, terms, kind = "jozve", profs = new Set()) {
   if (!terms.length) return [];
+  // اسم استاد: کلمه‌ی غیردرسی. آخرین کلمه‌ی هر اسم (فامیلی) اجباریه؛ کلمه‌ی قبلش (اسم کوچیک) اختیاری
+  const isName = (t) => !/^\d+$/.test(t) && !courseAnyWords().has(t);
+  const firstNames = (ts) => new Set(ts.filter((t, i) => isName(t) && i + 1 < ts.length && isName(ts[i + 1])));
+  let firstName = firstNames(terms);
   const score = new Map();
   const missing = new Set();
   const hit = new Map();
@@ -638,18 +665,27 @@ export async function searchFiles(env, terms, kind = "jozve") {
     for (const r of results) score.set(r.file_id, (score.get(r.file_id) || 0) + 1);
   }
   // کلمه‌ای که توی هیچ فایلی نیست و اسم درس هم نیست (غلط تایپی «دوشتان»، اسم کوچیک استاد) حساب نمی‌شه
+  // استاد خواسته شده («استاد رفعتی») و هیچ فایلی ازش نیست: بی‌صدا، نه فایل استاد دیگه (مالک، ۱۰ آذر ۱۴۰۵)
+  // اسم کامل بی‌فایل («جلال حسن زاده»: اسم و فامیلی هر دو بی‌فایل) هم استاد خواسته‌شده‌ست
+  const fullNameMissing = (t) => { const i = terms.indexOf(t); return i > 0 && FIRST_NAMES.has(terms[i - 1]); };
+  if ([...missing].some((t) => isName(t) && !firstName.has(t) && (profs.has(t) || fullNameMissing(t)))) return [];
   const dropped = [...missing].filter((t) => !courseAnyWords().has(t));
   if (dropped.length && dropped.length < terms.length) {
     terms = terms.filter((t) => !dropped.includes(t));
     // کلمه‌ای کنار گذاشته شد و چیزی که می‌مونه اسم هیچ درسی نیست («نظرتون … مجازی»): گپه، جواب نمی‌ده
     if (!terms.some((t) => courseAnyWords().has(t))) return [];
+    firstName = firstNames(terms);
   }
+  // فایلی که فامیلی استاد خواسته‌شده رو نداره هیچ‌وقت نمیاد (نه با «همه جز یکی»)
+  // اجباری: فامیلی استادی که با «استاد/دکتر…» خواسته شده، و شماره‌ی درس («ریاضی ۱» نباید ریاضی ۲ بیاره)
+  const surnames = terms.filter((t) => (profs.has(t) && !firstName.has(t)) || /^\d+$/.test(t));
+  const hasSurnames = (id) => surnames.every((t) => (hit.get(t) || new Set()).has(id));
   let ids = [...score.entries()].filter(([, n]) => n >= terms.length).map(([id]) => id);
-  if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([, n]) => n >= terms.length - 1).map(([id]) => id);
-  // کم بود و کلمه‌ی جاافتاده اسم درس نیست (اسم کوچیک استاد «فاطمه»): «همه جز اون» هم بیاد، پایین‌تر
+  if (!ids.length && terms.length >= 3) ids = [...score.entries()].filter(([id, n]) => n >= terms.length - 1 && hasSurnames(id)).map(([id]) => id);
+  // کم بود و کلمه‌ی جاافتاده اسم کوچیک استاده («فاطمه» دشتی): «همه جز اون» هم بیاد، پایین‌تر
   else if (ids.length < MAX_RESULTS && terms.length >= 3) {
-    const soft = new Set(terms.filter((t) => !courseAnyWords().has(t)));
-    const extra = [...score.entries()].filter(([id, n]) => n === terms.length - 1 && [...soft].some((t) => !(hit.get(t) || new Set()).has(id))).map(([id]) => id);
+    const soft = firstName;
+    const extra = [...score.entries()].filter(([id, n]) => n === terms.length - 1 && hasSurnames(id) && [...soft].some((t) => !(hit.get(t) || new Set()).has(id))).map(([id]) => id);
     ids = ids.concat(extra);
   }
   ids = ids.sort((a, b) => score.get(b) - score.get(a) || b - a).slice(0, 40);
@@ -708,7 +744,7 @@ function labelOf(r, i) {
 export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
   const kind = requestKind(msg.text || msg.caption || "");
-  const found = await searchFiles(env, terms, kind);
+  const found = await searchFiles(env, terms, kind, profTerms(msg.text || msg.caption || ""));
   if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
   // کتاب/تمرین/نمونه سوال خواسته شده ولی از اون نوع هیچی نیست: بی‌صدا (مالک: جزوه جاشون نشون داده نشه)
   if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return false;
@@ -741,7 +777,7 @@ export async function dmSearchRows(env, text) {
   const terms = dmSearchTerms(text);
   if (!terms.length) return null;
   const kind = requestKind(text);
-  const found = await searchFiles(env, terms, kind);
+  const found = await searchFiles(env, terms, kind, profTerms(text));
   if (!found.length) return null;
   if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return null;
   const rows = found
