@@ -451,6 +451,12 @@ CREATE TABLE IF NOT EXISTS group_album (
   PRIMARY KEY (chat_id, album_id, file_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS group_album_at ON group_album (at_utc);
+-- درس‌هایی که خواسته شدن و فایلی پیدا نشد: فقط کلید درس و شمارش هفته (نه متن پیام، نه کاربر). خلاصه‌ی هفتگی مالک بعد از ارسال پاکش می‌کنه
+CREATE TABLE IF NOT EXISTS group_miss (
+  course_key TEXT PRIMARY KEY,
+  n          INTEGER NOT NULL DEFAULT 0,
+  last_utc   INTEGER NOT NULL
+) WITHOUT ROWID;
 -- فایل گروه با اسم نامفهوم و بی‌کپشن: منتظر پیام متنی بعدی همون فرستنده (حداکثر ۳ دقیقه)
 CREATE TABLE IF NOT EXISTS group_pending (
   chat_id  TEXT NOT NULL,

@@ -816,9 +816,9 @@ export async function answerJozveRequest(env, msg, terms) {
   if (!terms || !terms.length) return false;
   const kind = requestKind(msg.text || msg.caption || "");
   const found = await searchFiles(env, terms, kind, profTerms(msg.text || msg.caption || ""));
-  if (!found.length) return false; // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
+  if (!found.length) return recordMiss(env, msg.text || msg.caption || "", kind); // پیدا نشد: بی‌صدا (پیام اضافه توی گروه نمی‌ره)
   // کتاب/تمرین/نمونه سوال خواسته شده ولی از اون نوع هیچی نیست: بی‌صدا (مالک: جزوه جاشون نشون داده نشه)
-  if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return false;
+  if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return recordMiss(env, msg.text || msg.caption || "", kind);
   const header = "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
   const rows = found
     .map((r, i) => ({ r, i, url: fileLink(env, r) }))
@@ -844,6 +844,29 @@ export function dmSearchTerms(text) {
   return labTerms(tokensOf(raw).filter((w) => !KIND_WORDS.has(w) && !CHAT_WORDS.has(w))).slice(0, MAX_TERMS);
 }
 export const looksLikeFileAsk = (text) => wantsFileWords(normFa(String(text || "")).split(" ").filter(Boolean));
+// ---- درس‌های خواسته‌شده‌ی بی‌فایل (برای مالک): فقط کلید درس + نوع، مثل «ریاضی 1 · نمونه سوال» ----
+const KIND_FA = { exam: "نمونه سوال", book: "کتاب", exercise: "تمرین", lab: "آز" };
+export function missCourseKey(text, kind = "jozve") {
+  const ts = tokensOf(String(text || ""));
+  const out = [];
+  ts.forEach((t, i) => {
+    if (courseAnyWords().has(t) && t !== "ازمایشگاه") out.push(t);
+    else if (/^\d+$/.test(t) && i > 0 && courseAnyWords().has(ts[i - 1])) out.push(t);
+  });
+  if (!out.length || !labelHasCourse(out.join(" "))) return "";
+  const k = [...new Set(out)].slice(0, 6).join(" ");
+  if (/ازمایش|گزارش کار/.test(normFa(text))) kind = "lab";
+  return KIND_FA[kind] ? `${k} · ${KIND_FA[kind]}` : k;
+}
+export async function recordMiss(env, text, kind = "jozve") {
+  const key = missCourseKey(text, kind);
+  if (key) {
+    await env.DB.prepare(
+      "INSERT INTO group_miss (course_key, n, last_utc) VALUES (?, 1, ?) ON CONFLICT(course_key) DO UPDATE SET n = n + 1, last_utc = excluded.last_utc"
+    ).bind(key.slice(0, 80), nowS()).run();
+  }
+  return false;
+}
 export async function dmSearchRows(env, text) {
   const terms = dmSearchTerms(text);
   if (!terms.length) return null;
@@ -1158,6 +1181,7 @@ export async function checkTaggedBackups(env, now = nowS(), force = false) {
 // جمعه ۱۲:۰۰ تهران = ۰۸:۳۰ UTC، داخل همون کران دقیقه‌ای. نشانگر: آخرین id دیده‌شده (settings)
 export const DIGEST_UTC = { day: 5, hour: 8, minute: 30 };
 export const DIGEST_MAX_LINES = 30;
+export const DIGEST_MISS_TOP = 10;
 const DIGEST_SCAN = 300;
 export async function sendUntaggedDigest(env, now = nowS(), force = false) {
   const d = new Date(now * 1000);
@@ -1191,16 +1215,21 @@ export async function sendUntaggedDigest(env, now = nowS(), force = false) {
     }
     missing = cand.filter((r) => !has.has(r.id));
   }
-  if (missing.length) {
+  const { results: miss } = await env.DB.prepare("SELECT course_key, n FROM group_miss ORDER BY n DESC LIMIT ?").bind(DIGEST_MISS_TOP).all();
+  if (missing.length || miss.length) {
     const lines = missing.slice(0, DIGEST_MAX_LINES).map((r, i) => {
       const name = String(r.file_name || "").trim() || captionHead(r.caption).slice(0, 60) || "🖼 عکس";
       return `${i + 1}. ${name}\nhttps://t.me/c/${String(r.chat_id).slice(4)}/${r.message_id}`;
     });
     const more = missing.length > DIGEST_MAX_LINES ? `\n… و ${missing.length - DIGEST_MAX_LINES} تای دیگه` : "";
-    const text = `🏷 فایل‌های تازه‌ی گروه که اسم درس ندارن (${missing.length}):\n\n${lines.join("\n\n")}${more}\n\nبرای ثبت: روی لینک بزن، توی گروه روی فایل ریپلای کن و بنویس:\n/tag جزوه ریاضی ۱ استاد فلانی`;
+    const parts = [];
+    if (missing.length) parts.push(`🏷 فایل‌های تازه‌ی گروه که اسم درس ندارن (${missing.length}):\n\n${lines.join("\n\n")}${more}\n\nبرای ثبت: روی لینک بزن، توی گروه روی فایل ریپلای کن و بنویس:\n/tag جزوه ریاضی ۱ استاد فلانی`);
+    if (miss.length) parts.push(`🔎 این هفته خواسته شد ولی فایلی پیدا نشد:\n${miss.map((m) => `• ${m.course_key} — ${m.n} بار`).join("\n")}`);
+    const text = parts.join("\n\n———\n\n");
     await tg(env, "sendMessage", { chat_id: env.OWNER_ID, text: text.slice(0, 4000), disable_web_page_preview: true });
   }
+  await env.DB.prepare("DELETE FROM group_miss").run();
   await set("untagged_digest_last_id", lastId);
   await set("untagged_digest_at", now);
-  return { sent: missing.length };
+  return { sent: missing.length, misses: miss.length };
 }

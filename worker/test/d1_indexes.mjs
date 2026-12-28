@@ -100,6 +100,7 @@ for (const [n, q, a] of [
   ["tag still live check", "SELECT 1 FROM group_files WHERE id = ? AND course = ?", [1, "x"]],
   ["digest scan", "SELECT id, chat_id, message_id, file_name, caption, course, professor, date_utc FROM group_files WHERE id > ? ORDER BY id LIMIT ?", [1, 300]],
   ["digest tokens", "SELECT file_id, token FROM group_file_tokens WHERE file_id IN (?,?)", [1, 2]],
+  ["miss upsert", "INSERT INTO group_miss (course_key, n, last_utc) VALUES (?, 1, ?) ON CONFLICT(course_key) DO UPDATE SET n = n + 1, last_utc = excluded.last_utc", ["x", 1]],
   ["album cleanup", "DELETE FROM group_album WHERE at_utc < ?", [5]],
   ["album siblings", "SELECT g.id, g.file_name, g.caption, g.course, g.professor FROM group_album a JOIN group_files g ON g.id = a.file_id WHERE a.chat_id = ? AND a.album_id = ? AND a.file_id != ? LIMIT 10", ["-1", "a", 1]],
 ]) { const pl = plan(q, ...a); ok(`${n} uses primary key`, !pl.includes("SCAN")); }

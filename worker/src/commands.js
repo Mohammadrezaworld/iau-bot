@@ -7,7 +7,7 @@ import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
 import { tg } from "./telegram.js";
-import { jozveBotCommand, dmSearchRows, looksLikeFileAsk } from "./group_files.js";
+import { jozveBotCommand, dmSearchRows, looksLikeFileAsk, recordMiss, requestKind } from "./group_files.js";
 import { faDate } from "./calendar.js";
 import { handleManage, publicContacts, publicResources, publicEvents, MANAGE_HELP } from "./manage.js";
 import { handleMetroDocument, metroInfoText, handleMetroCommand } from "./metro.js";
@@ -105,6 +105,7 @@ async function dmTypedSearch(env, uid, text) {
     await tg(env, "sendMessage", { chat_id: uid, text: DM_FOUND, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } });
     return true;
   }
+  await recordMiss(env, text, requestKind(text)); // فقط اسم درس شمرده می‌شه، نه متن
   return openDmMenu(env, uid, looksLikeFileAsk(text) ? DM_NOT_FOUND : DM_UNKNOWN);
 }
 
