@@ -1153,3 +1153,54 @@ export async function checkTaggedBackups(env, now = nowS(), force = false) {
   }
   return out;
 }
+
+// ---- خلاصه‌ی هفتگی برای مالک: فایل‌های تازه‌ی گروه که اسم درس ندارن (فقط پیوی مالک، گروه چیزی نمی‌بینه) ----
+// جمعه ۱۲:۰۰ تهران = ۰۸:۳۰ UTC، داخل همون کران دقیقه‌ای. نشانگر: آخرین id دیده‌شده (settings)
+export const DIGEST_UTC = { day: 5, hour: 8, minute: 30 };
+export const DIGEST_MAX_LINES = 30;
+const DIGEST_SCAN = 300;
+export async function sendUntaggedDigest(env, now = nowS(), force = false) {
+  const d = new Date(now * 1000);
+  if (!force && (d.getUTCDay() !== DIGEST_UTC.day || d.getUTCHours() !== DIGEST_UTC.hour || d.getUTCMinutes() !== DIGEST_UTC.minute)) return { skipped: true };
+  if (!env.OWNER_ID) return { skipped: true };
+  const get = async (k) => { const r = await env.DB.prepare("SELECT value FROM settings WHERE key = ?").bind(k).first(); return r ? r.value : null; };
+  const set = (k, v) => env.DB.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(k, String(v)).run();
+  if (!force && Number(await get("untagged_digest_at")) > now - 6 * 86400) return { skipped: true };
+  let cursor = await get("untagged_digest_last_id");
+  const first = cursor === null;
+  if (first) { const m = await env.DB.prepare("SELECT MAX(id) AS mx FROM group_files").first(); cursor = Math.max(0, Number(m && m.mx) - DIGEST_SCAN); }
+  const { results: rows } = await env.DB.prepare(
+    "SELECT id, chat_id, message_id, file_name, caption, course, professor, date_utc FROM group_files WHERE id > ? ORDER BY id LIMIT ?"
+  ).bind(Number(cursor), DIGEST_SCAN).all();
+  let lastId = Number(cursor);
+  for (const r of rows) lastId = Math.max(lastId, r.id);
+  // اولین بار فقط ۷ روز اخیر (فایل‌های قدیمی بی‌برچسب قبلاً جدا لیست شدن)
+  const cand = rows.filter((r) => r.chat_id && String(r.chat_id).startsWith("-100") && !r.course
+    && (!first || Number(r.date_utc) >= now - 7 * 86400)
+    && !labelHasCourse(`${String(r.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "")} ${captionHead(r.caption)}`));
+  // کلمه‌ی درس از راه دیگه (آلبوم، جواب درخواست، پیام بعدی فرستنده) هم حساب می‌شه
+  let missing = cand;
+  if (cand.length) {
+    const v = courseWords(), has = new Set();
+    for (let i = 0; i < cand.length; i += 90) { // زیر ۱۰۰ پارامتر D1
+      const part = cand.slice(i, i + 90);
+      const { results: toks } = await env.DB.prepare(
+        `SELECT file_id, token FROM group_file_tokens WHERE file_id IN (${part.map(() => "?").join(",")})`
+      ).bind(...part.map((r) => r.id)).all();
+      for (const t of toks) if (v.has(t.token)) has.add(t.file_id);
+    }
+    missing = cand.filter((r) => !has.has(r.id));
+  }
+  if (missing.length) {
+    const lines = missing.slice(0, DIGEST_MAX_LINES).map((r, i) => {
+      const name = String(r.file_name || "").trim() || captionHead(r.caption).slice(0, 60) || "🖼 عکس";
+      return `${i + 1}. ${name}\nhttps://t.me/c/${String(r.chat_id).slice(4)}/${r.message_id}`;
+    });
+    const more = missing.length > DIGEST_MAX_LINES ? `\n… و ${missing.length - DIGEST_MAX_LINES} تای دیگه` : "";
+    const text = `🏷 فایل‌های تازه‌ی گروه که اسم درس ندارن (${missing.length}):\n\n${lines.join("\n\n")}${more}\n\nبرای ثبت: روی لینک بزن، توی گروه روی فایل ریپلای کن و بنویس:\n/tag جزوه ریاضی ۱ استاد فلانی`;
+    await tg(env, "sendMessage", { chat_id: env.OWNER_ID, text: text.slice(0, 4000), disable_web_page_preview: true });
+  }
+  await set("untagged_digest_last_id", lastId);
+  await set("untagged_digest_at", now);
+  return { sent: missing.length };
+}
