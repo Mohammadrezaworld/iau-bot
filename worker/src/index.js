@@ -1,6 +1,6 @@
 // Worker: webhook تلگرام، دریافت پست‌های اسکرپ‌شده (/ingest)، پشتیبان روزانه.
 import { webhookSecret, tryDeleteMessage, acknowledgeCallbackEarly, answerCallback } from "./telegram.js";
-import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic } from "./commands.js";
+import { handleAdminMessage, handleDmUser, parseCmd, PUBLIC_CMDS, runPublic, handleDmMoreCallback } from "./commands.js";
 import { getSetting, isParityQuestion, asksTomorrow } from "./public.js";
 import { groupMediaOf, indexGroupMessage, parseJozveRequest, answerJozveRequest, reindexChannel, attachPendingText, handleTagCommand, handleUntagCommand, jozveBotOn, handleJozveBotCallback, checkTaggedBackups, sendUntaggedDigest } from "./group_files.js";
 import { tehranToday } from "./calendar.js";
@@ -297,6 +297,10 @@ async function dispatchUpdate(env, update, ctx = null) {
       // مدیریت محتوا: فقط مالک در پیوی؛ بقیه (حتی ادمین‌ها) هیچ جوابی نمی‌گیرن، فقط spinner بسته می‌شه
       if (cq.message.chat.type === "private" && (await isOwner(env, cq.from.id))) await handleContentCallback(env, cq, ctx);
       return tg(env, "answerCallbackQuery", { callback_query_id: cq.id });
+    }
+    if (data.startsWith("ds:") && cq.message.chat.type === "private") {
+      // «➕ بیشتر» جستجوی تایپی پیوی
+      return handleDmMoreCallback(env, cq);
     }
     if (data.startsWith("d:") && cq.message.chat.type === "private") {
       // منوی شخصی جزوه‌ها در پیوی (کاربر عادی و ادمین)

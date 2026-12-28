@@ -1,0 +1,55 @@
+// «➕ بیشتر» زیر جستجوی تایپی پیوی: صفحه‌ی بعد از متن همون پیامی که بهش ریپلای شده (متنی ذخیره نمی‌شه)
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "fs";
+import { fileURLToPath as __ftp } from "node:url";
+const WORKER = __ftp(new URL("..", import.meta.url));
+const worker = (await import(WORKER + "src/index.js")).default;
+const { webhookSecret } = await import(WORKER + "src/telegram.js");
+const { indexFile } = await import(WORKER + "src/group_files.js");
+const raw = new DatabaseSync(":memory:");
+raw.exec(readFileSync(WORKER + "schema.sql", "utf8"));
+const stmt = (sql, a = []) => ({ first: async () => raw.prepare(sql).get(...a) ?? null, all: async () => ({ results: raw.prepare(sql).all(...a) }), run: async () => { const r = raw.prepare(sql).run(...a); return { meta: { changes: Number(r.changes) } }; } });
+const env = { TELEGRAM_BOT_TOKEN: "1:T", OWNER_ID: "5", DB: { prepare: (sql) => ({ ...stmt(sql), bind: (...a) => stmt(sql, a) }) } };
+const sent = []; let mid = 100;
+globalThis.fetch = async (u, o) => { const m = String(u).split("/").pop(); const b = o && o.body ? JSON.parse(o.body) : {}; sent.push({ m, ...b });
+  if (m === "getChatMember") return Response.json({ ok: true, result: { status: "member" } });
+  return Response.json({ ok: true, result: { message_id: ++mid } }); };
+const secret = await webhookSecret(env);
+const hook = (u) => worker.fetch(new Request("https://x/tg-webhook", { method: "POST", headers: { "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify(u) }), env);
+raw.exec("INSERT INTO settings (key,value) VALUES ('group_id','-100555')");
+let clk = 0; const baseNow = Date.now; Date.now = () => baseNow() + clk;
+let fails = 0; const ok = (n, c) => { console.log((c ? "PASS " : "FAIL ") + n); if (!c) fails++; };
+const G = "-1001234567890";
+for (let i = 1; i <= 8; i++) await indexFile(env, { source: "group", chat_id: G, message_id: 500 + i, file_name: `جزوه سیستم عامل فصل ${i}.pdf`, caption: "", file_key: "k" + i, date_utc: i });
+await indexFile(env, { source: "group", chat_id: G, message_id: 600, file_name: "جزوه شبکه.pdf", caption: "", file_key: "n1", date_utc: 1 });
+const kb = (x) => x?.reply_markup?.inline_keyboard || [];
+const urls = (x) => kb(x).flat().map((b) => b.url).filter(Boolean);
+const more = (x) => kb(x).flat().find((b) => b.callback_data && b.callback_data.startsWith("ds:"));
+
+clk += 2000; await hook({ message: { message_id: 9, chat: { id: 77, type: "private" }, from: { id: 77 }, text: "جزوه سیستم عامل" } });
+const f = sent.find((x) => x.m === "sendMessage" && /پیدا شد/.test(x.text || ""));
+ok("first page has 3 links", urls(f).length === 3);
+ok("result replies to the user's own message", f.reply_to_message_id === 9);
+ok("«بیشتر» button when more exist", more(f) && more(f).callback_data === "ds:1");
+const msg = { message_id: 200, chat: { id: 77, type: "private" }, reply_to_message: { message_id: 9, text: "جزوه سیستم عامل" }, reply_markup: { inline_keyboard: kb(f) } };
+sent.length = 0; clk += 2000;
+await hook({ callback_query: { id: "c1", from: { id: 77 }, data: "ds:1", message: msg } });
+const e = sent.find((x) => x.m === "editMessageReplyMarkup");
+ok("tap edits the same message", e && e.message_id === 200);
+ok("now 6 links, all different", urls(e).length === 6 && new Set(urls(e)).size === 6);
+ok("next «بیشتر» is page 2", more(e) && more(e).callback_data === "ds:2");
+sent.length = 0; clk += 2000;
+await hook({ callback_query: { id: "c2", from: { id: 77 }, data: "ds:2", message: { ...msg, reply_markup: { inline_keyboard: kb(e) } } } });
+const e2 = sent.find((x) => x.m === "editMessageReplyMarkup");
+ok("last page: 8 links, no more button", urls(e2).length === 8 && !more(e2));
+ok("other course never shows", !urls(e2).includes("https://t.me/c/1234567890/600"));
+// پیام بدون ریپلای (قدیمی): دکمه برداشته می‌شه
+sent.length = 0; clk += 2000;
+await hook({ callback_query: { id: "c3", from: { id: 77 }, data: "ds:1", message: { message_id: 201, chat: { id: 77, type: "private" }, reply_markup: { inline_keyboard: kb(f) } } } });
+const e3 = sent.find((x) => x.m === "editMessageReplyMarkup");
+ok("no query text → more button removed, links kept", e3 && !more(e3) && urls(e3).length === 3);
+// کلیک از کس دیگه / گروه: هیچ ویرایشی
+sent.length = 0; clk += 2000;
+await hook({ callback_query: { id: "c4", from: { id: 88 }, data: "ds:1", message: msg } });
+ok("someone else's tap edits nothing", !sent.some((x) => x.m === "editMessageReplyMarkup"));
+console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

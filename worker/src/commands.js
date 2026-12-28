@@ -7,7 +7,7 @@ import { parseDateInput, normalizeDigits } from "./jalali.js";
 import { startWizard, handleWizardText, removeList } from "./wizard.js";
 import { updatesText, scrapeCommand } from "./channels.js";
 import { tg } from "./telegram.js";
-import { jozveBotCommand, dmSearchRows, looksLikeFileAsk, recordMiss, requestKind } from "./group_files.js";
+import { jozveBotCommand, dmSearchPage, looksLikeFileAsk, recordMiss, requestKind } from "./group_files.js";
 import { faDate } from "./calendar.js";
 import { handleManage, publicContacts, publicResources, publicEvents, MANAGE_HELP } from "./manage.js";
 import { handleMetroDocument, metroInfoText, handleMetroCommand } from "./metro.js";
@@ -90,7 +90,7 @@ export async function handleDmUser(env, msg) {
   // متن عادی (نه دستور): جستجوی جزوه توی ایندکس گروه؛ پیدا نشد → منو. دستورهای ناشناخته/ادمینی بی‌صدا می‌مونن.
   if (msg.text && !msg.text.trim().startsWith("/")) {
     if (!(await dmIsMember(env, uid))) return sendGate(env, chatId, DM_NOT_MEMBER);
-    return dmTypedSearch(env, uid, msg.text);
+    return dmTypedSearch(env, uid, msg.text, msg.message_id);
   }
   return true;
 }
@@ -98,11 +98,15 @@ export async function handleDmUser(env, msg) {
 const DM_FOUND = "این‌ها پیدا شد؛ روی هر مورد بزن تا پستش باز شه:";
 const DM_NOT_FOUND = "چیزی پیدا نشد 🤔 اسم درس رو کوتاه‌تر بنویس (مثلاً «جزوه سیستم عامل») یا از دکمه‌ها بگرد 👇";
 // جستجوی تایپی پیوی (کاربر عضو یا ادمین): سهمیه همون سهمیه‌ی کلیک منو (بیش از اون بی‌صدا)
-async function dmTypedSearch(env, uid, text) {
+// نتیجه ریپلای به پیام خود کاربره تا «بیشتر» متن جستجو رو از همون ریپلای بخونه (متنی ذخیره نمی‌شه)
+const moreRow = (page) => [{ text: "➕ بیشتر", callback_data: `ds:${page}` }];
+async function dmTypedSearch(env, uid, text, replyTo = null) {
   if (!(await takeDmClick(env, uid))) return true;
-  const rows = await dmSearchRows(env, text);
-  if (rows) {
-    await tg(env, "sendMessage", { chat_id: uid, text: DM_FOUND, disable_web_page_preview: true, reply_markup: { inline_keyboard: rows } });
+  const p = await dmSearchPage(env, text, 0);
+  if (p) {
+    const kb = p.more && replyTo ? [...p.rows, moreRow(1)] : p.rows;
+    const reply = replyTo ? { reply_to_message_id: replyTo, allow_sending_without_reply: true } : {};
+    await tg(env, "sendMessage", { chat_id: uid, text: DM_FOUND, disable_web_page_preview: true, ...reply, reply_markup: { inline_keyboard: kb } });
     return true;
   }
   await recordMiss(env, text, requestKind(text)); // فقط اسم درس شمرده می‌شه، نه متن
@@ -198,7 +202,7 @@ export async function handleAdminMessage(env, message) {
     }
     if (await handleWizardText(env, message)) return;
     // ادمین بدون جریان فعال: متن عادی = جستجوی جزوه (مثل کاربر عادی)
-    if (message.text && message.text.trim()) return dmTypedSearch(env, userId, message.text);
+    if (message.text && message.text.trim()) return dmTypedSearch(env, userId, message.text, message.message_id);
     return;
   }
 
@@ -326,3 +330,23 @@ export async function handleAdminMessage(env, message) {
   }
 }
 
+
+// دکمه‌ی «➕ بیشتر» زیر نتیجه‌ی جستجوی پیوی: همون پیام با صفحه‌ی بعد عوض می‌شه
+export async function handleDmMoreCallback(env, cq) {
+  const ans = (text = "") => tg(env, "answerCallbackQuery", { callback_query_id: cq.id, ...(text ? { text } : {}) });
+  const uid = cq.from.id, m = cq.message;
+  if (String(uid) !== String(m.chat.id)) return ans();
+  if (!(await dmIsMember(env, uid))) return ans(DM_NOT_MEMBER);
+  if (!(await takeDmClick(env, uid))) return ans("لطفاً کمی صبر کن.");
+  const page = Number(String(cq.data).slice(3)) || 0;
+  const q = m.reply_to_message && m.reply_to_message.text;
+  const p = q ? await dmSearchPage(env, q, page) : null;
+  if (!p) {
+    await tg(env, "editMessageReplyMarkup", { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: ((m.reply_markup && m.reply_markup.inline_keyboard) || []).filter((r) => !(r[0] && r[0].callback_data)) } });
+    return ans("چیز دیگه‌ای پیدا نشد");
+  }
+  const prev = ((m.reply_markup && m.reply_markup.inline_keyboard) || []).filter((r) => r[0] && r[0].url);
+  const kb = [...prev, ...p.rows, ...(p.more ? [moreRow(page + 1)] : [])];
+  await tg(env, "editMessageReplyMarkup", { chat_id: m.chat.id, message_id: m.message_id, reply_markup: { inline_keyboard: kb } });
+  return ans();
+}
