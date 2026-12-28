@@ -714,7 +714,7 @@ function kindScore(kinds, kind, terms) {
 
 // جستجو: هر کلمه با پیشوند روی کلید اصلی. اول فقط فایل‌هایی که همه‌ی کلمه‌ها رو دارن؛
 // اگه هیچی نبود و ۳+ کلمه بود، همه جز یکی. بعد رتبه: نوع فایل، کلمه توی اسم، جدیدتر.
-export async function searchFiles(env, terms, kind = "jozve", profs = new Set()) {
+export async function searchFiles(env, terms, kind = "jozve", profs = new Set(), limit = MAX_RESULTS) {
   if (!terms.length) return [];
   // اسم استاد: کلمه‌ی غیردرسی. آخرین کلمه‌ی هر اسم (فامیلی) اجباریه؛ کلمه‌ی قبلش (اسم کوچیک) اختیاری
   const isName = (t) => !/^\d+$/.test(t) && !courseAnyWords().has(t);
@@ -788,7 +788,7 @@ export async function searchFiles(env, terms, kind = "jozve", profs = new Set())
     if (keys.some((k) => seen.has(k))) continue;
     keys.forEach((k) => seen.add(k));
     out.push(r);
-    if (out.length >= MAX_RESULTS) break;
+    if (out.length >= limit) break;
   }
   return out;
 }
@@ -868,17 +868,23 @@ export async function recordMiss(env, text, kind = "jozve") {
   return false;
 }
 export async function dmSearchRows(env, text) {
+  const p = await dmSearchPage(env, text, 0);
+  return p ? p.rows : null;
+}
+// «بیشتر» در پیوی: صفحه‌ی page (۳تایی، حداکثر DM_MAX_PAGES صفحه). more = صفحه‌ی بعد هست
+export const DM_PAGE = 3;
+export const DM_MAX_PAGES = 4;
+export async function dmSearchPage(env, text, page = 0) {
   const terms = dmSearchTerms(text);
-  if (!terms.length) return null;
+  if (!terms.length || page < 0 || page >= DM_MAX_PAGES) return null;
   const kind = requestKind(text);
-  const found = await searchFiles(env, terms, kind, profTerms(text));
+  const found = await searchFiles(env, terms, kind, profTerms(text), (page + 1) * DM_PAGE + 1);
   if (!found.length) return null;
   if (kind !== "jozve" && !found.some((r) => matchesKind(r, kind))) return null;
-  const rows = found
-    .map((r, i) => ({ r, i, url: fileLink(env, r) }))
-    .filter((x) => x.url)
-    .map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
-  return rows.length ? rows : null;
+  const all = found.map((r, i) => ({ r, i, url: fileLink(env, r) })).filter((x) => x.url);
+  const rows = all.slice(page * DM_PAGE, (page + 1) * DM_PAGE).map((x) => [{ text: labelOf(x.r, x.i), url: x.url }]);
+  if (!rows.length) return null;
+  return { rows, more: all.length > (page + 1) * DM_PAGE && page + 1 < DM_MAX_PAGES };
 }
 
 // فایل‌های تگ‌خورده‌ی گروه (/tag) برای منوی پیوی: تگ به «نوع؟ درس استاد/دکتر استاد» شکسته می‌شه
