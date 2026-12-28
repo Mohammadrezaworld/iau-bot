@@ -45,3 +45,29 @@ sent.length = 0;
 assert.equal((await G.sendUntaggedDigest(env, FRI + 14 * 86400)).sent, 0);
 assert.equal(sent.length, 0);
 console.log("PASS owner_untagged_digest");
+
+// ---- درس‌های بی‌فایل: فقط کلید درس و شمارش، توی همون خلاصه، بعدش پاک
+{
+  const k = G.missCourseKey;
+  assert.equal(k("کسی جزوه ریاضی ۱ استاد سلیمی داره؟", "jozve"), "ریاضی 1");
+  assert.equal(k("نمونه سوال گسسته جلوداری کسی داره؟", "exam"), "گسسته · نمونه سوال");
+  assert.equal(k("کسی گزارش کار فیزیک ۲ داره؟", "jozve"), "فیزیک 2 · آز");
+  assert.equal(k("امتحانات مجازی میشه یا نه؟", "exam"), "");
+  assert.equal(k("سلام خوبین", "jozve"), "");
+  await G.recordMiss(env, "کسی جزوه ریاضی ۱ استاد سلیمی داره؟");
+  await G.recordMiss(env, "جزوه ریاضی 1 کسی داره؟");
+  await G.recordMiss(env, "نمونه سوال گسسته کسی داره", "exam");
+  await G.recordMiss(env, "سلام خوبین");
+  const rows = raw.prepare("SELECT * FROM group_miss ORDER BY n DESC").all();
+  assert.equal(rows.length, 2);
+  assert.deepEqual([rows[0].course_key, rows[0].n], ["ریاضی 1", 2]);
+  assert.ok(!JSON.stringify(rows).includes("سلیمی"), "اسم استاد و متن پیام ذخیره نمی‌شه");
+  sent.length = 0;
+  const r = await G.sendUntaggedDigest(env, FRI + 21 * 86400);
+  assert.equal(r.sent, 0); assert.equal(r.misses, 2);
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].text.includes("• ریاضی 1 — 2 بار") && sent[0].text.includes("گسسته · نمونه سوال"));
+  assert.ok(!sent[0].text.includes("اسم درس ندارن"));
+  assert.equal(raw.prepare("SELECT COUNT(*) n FROM group_miss").get().n, 0);
+  console.log("PASS owner_missed_courses");
+}
