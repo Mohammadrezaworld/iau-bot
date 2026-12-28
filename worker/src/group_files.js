@@ -425,6 +425,7 @@ export async function indexGroupMessage(env, msg) {
     source: "group", chat_id: msg.chat.id, message_id: msg.message_id,
     file_name: doc.file_name, caption: msg.caption || "", file_key: doc.file_key, file_size: doc.file_size, date_utc: msg.date,
   });
+  if (ok && msg.media_group_id) await shareAlbumLabel(env, msg, doc);
   if (!ok || !needsLabel(doc.file_name, msg.caption)) return ok;
   // فایل بی‌نشون: ۱) اگه جواب یه پیامه («جزوه ریاضی کسی داره؟») کلمه‌های همون پیام؛ ۲) وگرنه منتظر پیام بعدی فرستنده
   const id = await fileIdOf(env, msg.chat.id, msg.message_id);
@@ -439,6 +440,42 @@ export async function indexGroupMessage(env, msg) {
       .bind(String(msg.chat.id), msg.from.id, id, now).run();
   }
   return ok;
+}
+
+// ---- آلبوم: فایل‌هایی که با هم فرستاده شدن (۲ تا ۱۰ تا) ----
+// فایل بی‌اسم درس («derivate.pdf»، «هوپیتال.pdf») کلمه‌های درس و استاد فایل هم‌آلبومش («جزوه ریاضی ۱») رو می‌گیره
+const ALBUM_SECS = 600;
+export function albumLabelTokens(f) {
+  const name = String(f.file_name || "").replace(/\.[a-z0-9]{1,5}$/i, "").replace(/^\s*[(（]\s*[0-9۰-۹]{1,2}\s*[)）]\s*/, "");
+  const text = `${name} ${f.course || ""} ${f.professor || ""} ${captionHead(f.caption)}`;
+  if (!labelHasCourse(text)) return null;
+  const ts = tokensOf(text);
+  const out = new Set();
+  ts.forEach((t, i) => {
+    if (courseAnyWords().has(t)) out.add(t);
+    else if (/^\d+$/.test(t) && i > 0 && courseAnyWords().has(ts[i - 1])) out.add(t);
+  });
+  for (const p of profTerms(text)) out.add(p);
+  return out.size ? [...out] : null;
+}
+async function shareAlbumLabel(env, msg, doc) {
+  const chat = String(msg.chat.id), album = String(msg.media_group_id), now = msg.date || nowS();
+  const id = await fileIdOf(env, msg.chat.id, msg.message_id);
+  if (!id) return;
+  await env.DB.prepare("DELETE FROM group_album WHERE at_utc < ?").bind(now - ALBUM_SECS).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO group_album (chat_id, album_id, file_id, at_utc) VALUES (?, ?, ?, ?)").bind(chat, album, id, now).run();
+  const { results: sibs } = await env.DB.prepare(
+    `SELECT g.id, g.file_name, g.caption, g.course, g.professor FROM group_album a JOIN group_files g ON g.id = a.file_id
+     WHERE a.chat_id = ? AND a.album_id = ? AND a.file_id != ? LIMIT 10`
+  ).bind(chat, album, id).all();
+  if (!sibs.length) return;
+  const mine = albumLabelTokens({ file_name: doc.file_name, caption: msg.caption || "" });
+  const pairs = [];
+  if (mine) { for (const s of sibs) if (!albumLabelTokens(s)) for (const t of mine) pairs.push([t, s.id]); }
+  else { const from = sibs.map(albumLabelTokens).find(Boolean); if (from) for (const t of from) pairs.push([t, id]); }
+  if (!pairs.length) return;
+  const st = "INSERT OR IGNORE INTO group_file_tokens (token, file_id) VALUES (?, ?)";
+  await env.DB.batch(pairs.slice(0, 60).map(([t, f]) => env.DB.prepare(st).bind(t, f)));
 }
 
 // ---- فایل‌های بی‌نشون (اسم نامفهوم و بدون کپشن معنی‌دار) ----

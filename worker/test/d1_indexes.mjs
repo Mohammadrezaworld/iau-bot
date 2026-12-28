@@ -98,5 +98,7 @@ for (const [n, q, a] of [
   ["tag log prune", "DELETE FROM group_tag_log WHERE id <= ?", [5]],
   ["tag log row", "SELECT * FROM group_tag_log WHERE id = ?", [5]],
   ["tag still live check", "SELECT 1 FROM group_files WHERE id = ? AND course = ?", [1, "x"]],
+  ["album cleanup", "DELETE FROM group_album WHERE at_utc < ?", [5]],
+  ["album siblings", "SELECT g.id, g.file_name, g.caption, g.course, g.professor FROM group_album a JOIN group_files g ON g.id = a.file_id WHERE a.chat_id = ? AND a.album_id = ? AND a.file_id != ? LIMIT 10", ["-1", "a", 1]],
 ]) { const pl = plan(q, ...a); ok(`${n} uses primary key`, !pl.includes("SCAN")); }
 console.log(fails ? `FAILED ${fails}` : "ALL PASSED"); process.exit(fails ? 1 : 0);

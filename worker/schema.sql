@@ -442,6 +442,15 @@ CREATE TABLE IF NOT EXISTS group_file_backup (
   moved_msg_id   INTEGER NOT NULL DEFAULT 0   -- پیام کانال عمومی بعد از پاک‌شدن پست گروه (۰ = هنوز توی گروهه)
 );
 CREATE INDEX IF NOT EXISTS group_file_backup_due ON group_file_backup (moved_msg_id, checked_utc);
+-- آلبوم گروه (media_group_id): فایل‌های یه آلبوم اسم درس هم رو می‌گیرن (۱۰ دقیقه نگه داشته می‌شه، متن پیامی ذخیره نمی‌شه)
+CREATE TABLE IF NOT EXISTS group_album (
+  chat_id   TEXT NOT NULL,
+  album_id  TEXT NOT NULL,
+  file_id   INTEGER NOT NULL,
+  at_utc    INTEGER NOT NULL,
+  PRIMARY KEY (chat_id, album_id, file_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS group_album_at ON group_album (at_utc);
 -- فایل گروه با اسم نامفهوم و بی‌کپشن: منتظر پیام متنی بعدی همون فرستنده (حداکثر ۳ دقیقه)
 CREATE TABLE IF NOT EXISTS group_pending (
   chat_id  TEXT NOT NULL,
