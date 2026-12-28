@@ -311,8 +311,19 @@ export function groupPhotoOf(msg) {
   if (!p) return null;
   const r = msg.reply_to_message;
   const repliesToRequest = r && !r.photo && parseJozveRequest(r.text || r.caption || "");
-  const kindCaption = PHOTO_CAPTION_KIND.test(normFa(msg.caption || "")) && !weakFileName(captionHead(msg.caption));
-  return repliesToRequest || kindCaption ? p : null;
+  return repliesToRequest || photoKindCaption(msg.caption) ? p : null;
+}
+// کپشن عکس که خودش می‌گه نمونه سوال/جزوه است: باید اسم درس داشته باشه، کوتاه باشه و اطلاعیه/خبر نباشه
+// («امتحانات حضوری است»، «تعویق امتحانات پایان‌ترم»، «تاریخ پایان ترم زبان ترکیبی» عکس سوال نیستن)
+const PHOTO_NEWS = /اطلاعیه|اطلاع|تعویق|تاریخ|برگزار|حضوری|مجازی|فوری|پیگیری|سخنگو|وزارت|رئیس|رییس|کمیته|#/;
+const PHOTO_CAPTION_MAX_LINES = 4;
+export function photoKindCaption(caption) {
+  const c = String(caption || "");
+  const head = captionHead(c);
+  if (!PHOTO_CAPTION_KIND.test(normFa(c)) || weakFileName(head)) return false;
+  if (c.split("\n").filter((l) => l.trim()).length > PHOTO_CAPTION_MAX_LINES) return false;
+  if (PHOTO_NEWS.test(c) || PHOTO_NEWS.test(normFa(c))) return false;
+  return labelHasCourse(head);
 }
 export const groupMediaOf = (msg) => groupDocOf(msg) || groupPhotoOf(msg);
 
